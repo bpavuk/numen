@@ -398,6 +398,90 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         return .{ .number = Number.init(result) };
     }
 
+    // lcm with variable args
+    if (std.mem.eql(u8, name, "lcm")) {
+        if (args_slice.len == 0) return error.InvalidArgumentCount;
+        var result: i64 = 1;
+        for (args_slice) |arg| {
+            if (arg != .number) return error.InvalidArgumentType;
+            const v: i64 = @intCast(@abs(arg.number.toInt()));
+            if (v == 0) return .{ .number = Number.init(0) };
+            result = @divTrunc(result * v, gcd(result, v));
+        }
+        return .{ .number = Number.init(@floatFromInt(result)) };
+    }
+
+    // fmod (C-style floating-point remainder)
+    if (std.mem.eql(u8, name, "fmod")) {
+        if (args_slice.len != 2) return error.InvalidArgumentCount;
+        if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
+        const a = args_slice[0].number.value;
+        const b = args_slice[1].number.value;
+        if (b == 0) return error.DivisionByZero;
+        return .{ .number = Number.init(@rem(a, b)) };
+    }
+
+    // factorial / fact
+    if (std.mem.eql(u8, name, "fact") or std.mem.eql(u8, name, "factorial")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        const x = args_slice[0].number.value;
+        if (x < 0) return error.InvalidArgumentType;
+        if (x == @trunc(x) and x <= 170) {
+            var result: f64 = 1;
+            var i: f64 = 2;
+            while (i <= x) : (i += 1) result *= i;
+            return .{ .number = Number.init(result) };
+        }
+        return .{ .number = Number.init(gamma(x + 1)) };
+    }
+
+    // gamma function
+    if (std.mem.eql(u8, name, "gamma")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        return .{ .number = Number.init(gamma(args_slice[0].number.value)) };
+    }
+
+    // lgamma (log of gamma)
+    if (std.mem.eql(u8, name, "lgamma")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        const g = gamma(args_slice[0].number.value);
+        if (g <= 0) return error.InvalidArgumentType;
+        return .{ .number = Number.init(@log(g)) };
+    }
+
+    // erf / erfc (error function)
+    if (std.mem.eql(u8, name, "erf") or std.mem.eql(u8, name, "erfc")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        const x = args_slice[0].number.value;
+        const result = erfApprox(x);
+        if (std.mem.eql(u8, name, "erfc")) {
+            return .{ .number = Number.init(1.0 - result) };
+        }
+        return .{ .number = Number.init(result) };
+    }
+
+    // sum (sum of arguments)
+    if (std.mem.eql(u8, name, "sum")) {
+        if (args_slice.len == 0) return error.InvalidArgumentCount;
+        var total: f64 = 0;
+        for (args_slice) |arg| {
+            if (arg != .number) return error.InvalidArgumentType;
+            total += arg.number.value;
+        }
+        return .{ .number = Number.init(total) };
+    }
+
+    // avg / mean / average
+    if (std.mem.eql(u8, name, "avg") or std.mem.eql(u8, name, "mean") or std.mem.eql(u8, name, "average")) {
+        if (args_slice.len == 0) return error.InvalidArgumentCount;
+        var total: f64 = 0;
+        for (args_slice) |arg| {
+            if (arg != .number) return error.InvalidArgumentType;
+            total += arg.number.value;
+        }
+        return .{ .number = Number.init(total / @as(f64, @floatFromInt(args_slice.len))) };
+    }
+
     return error.UnknownFunction;
 }
 
@@ -410,4 +494,39 @@ fn gcd(a: i64, b: i64) i64 {
         x = t;
     }
     return @intCast(x);
+}
+
+/// Gamma function using Lanczos approximation.
+fn gamma(z: f64) f64 {
+    if (z < 0.5) {
+        return std.math.pi / (std.math.sin(std.math.pi * z) * gamma(1 - z));
+    }
+    const z1 = z - 1;
+    const g = 7;
+    const coeffs = [_]f64{
+        0.99999999999980993,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.32342877765313,
+        -176.61502916214059,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.9843695780195716e-6,
+        1.5056327351493116e-7,
+    };
+    var x = coeffs[0];
+    for (coeffs[1..], 1..) |c, i| {
+        x += c / (z1 + @as(f64, @floatFromInt(i)));
+    }
+    const t = z1 + g + 0.5;
+    return @sqrt(2 * std.math.pi) * std.math.pow(f64, t, z1 + 0.5) * @exp(-t) * x;
+}
+
+/// Error function approximation (Abramowitz and Stegun 7.1.26).
+fn erfApprox(x: f64) f64 {
+    const sign: f64 = if (x < 0) -1.0 else 1.0;
+    const ax = @abs(x);
+    const t = 1.0 / (1.0 + 0.3275911 * ax);
+    const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * @exp(-ax * ax);
+    return sign * y;
 }

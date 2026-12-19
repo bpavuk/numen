@@ -30,11 +30,18 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
         const actual = numen.evaluate(allocator, expr, .{}) catch |err| {
             result.failed += 1;
             if (result.failures.items.len < 20) {
+                const owned_expr = try allocator.dupe(u8, expr);
+                const owned_expected = try allocator.dupe(u8, expected);
+                const owned_actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)});
                 result.failures.append(allocator, .{
-                    .expr = try allocator.dupe(u8, expr),
-                    .expected = try allocator.dupe(u8, expected),
-                    .actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)}),
-                }) catch {};
+                    .expr = owned_expr,
+                    .expected = owned_expected,
+                    .actual = owned_actual,
+                }) catch {
+                    allocator.free(owned_expr);
+                    allocator.free(owned_expected);
+                    allocator.free(owned_actual);
+                };
             }
             continue;
         };
@@ -45,11 +52,18 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
         } else {
             result.failed += 1;
             if (result.failures.items.len < 20) {
+                const owned_expr = try allocator.dupe(u8, expr);
+                const owned_expected = try allocator.dupe(u8, expected);
+                const owned_actual = try allocator.dupe(u8, actual);
                 result.failures.append(allocator, .{
-                    .expr = try allocator.dupe(u8, expr),
-                    .expected = try allocator.dupe(u8, expected),
-                    .actual = try allocator.dupe(u8, actual),
-                }) catch {};
+                    .expr = owned_expr,
+                    .expected = owned_expected,
+                    .actual = owned_actual,
+                }) catch {
+                    allocator.free(owned_expr);
+                    allocator.free(owned_expected);
+                    allocator.free(owned_actual);
+                };
             }
         }
     }

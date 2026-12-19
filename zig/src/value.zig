@@ -74,7 +74,8 @@ pub const Number = struct {
 
     pub fn mod(self: Number, rhs: Number) !Number {
         if (rhs.isZero()) return error.ModuloByZero;
-        return .{ .value = @mod(self.value, rhs.value), .unit = self.unit orelse rhs.unit };
+        // C++ fmod semantics: result has the sign of the dividend
+        return .{ .value = @rem(self.value, rhs.value), .unit = self.unit orelse rhs.unit };
     }
 
     pub fn pow(self: Number, rhs: Number) Number {
@@ -161,40 +162,93 @@ pub const Number = struct {
                 allocator.dupe(u8, "inf");
         }
 
+        var raw: []u8 = undefined;
         if (self.isInteger()) {
             const abs_val = @abs(self.value);
             if (abs_val < 9223372036854775808.0) {
-                return std.fmt.allocPrint(allocator, "{d}", .{self.toInt()});
+                raw = try std.fmt.allocPrint(allocator, "{d}", .{self.toInt()});
+            } else {
+                raw = try std.fmt.allocPrint(allocator, "{d:.0}", .{self.value});
             }
-            return std.fmt.allocPrint(allocator, "{d:.0}", .{self.value});
+        } else {
+            const formatted = try std.fmt.allocPrint(allocator, "{d:.6}", .{self.value});
+            defer allocator.free(formatted);
+
+            var has_nonzero = false;
+            for (formatted) |c| {
+                if (c >= '1' and c <= '9') {
+                    has_nonzero = true;
+                    break;
+                }
+            }
+            if (!has_nonzero and self.value != 0) {
+                raw = try std.fmt.allocPrint(allocator, "{d}", .{self.value});
+            } else if (std.mem.indexOfScalar(u8, formatted, '.')) |dot_pos| {
+                var last_nonzero = dot_pos;
+                for (formatted[dot_pos + 1 ..], dot_pos + 1..) |c, i| {
+                    if (c != '0') last_nonzero = i;
+                }
+                if (last_nonzero == dot_pos) {
+                    raw = try allocator.dupe(u8, formatted[0..dot_pos]);
+                } else {
+                    raw = try allocator.dupe(u8, formatted[0 .. last_nonzero + 1]);
+                }
+            } else {
+                raw = try allocator.dupe(u8, formatted);
+            }
+        }
+        defer allocator.free(raw);
+
+        // Apply digit grouping (en_US style: comma separator, groups of 3)
+        return groupDigits(allocator, raw, ",", 3);
+    }
+
+    fn groupDigits(allocator: std.mem.Allocator, input: []const u8, separator: []const u8, group_size: usize) ![]u8 {
+        if (input.len == 0) return allocator.dupe(u8, "");
+
+        var start: usize = 0;
+        var negative = false;
+        if (input[0] == '-') {
+            negative = true;
+            start = 1;
         }
 
-        const formatted = try std.fmt.allocPrint(allocator, "{d:.6}", .{self.value});
-        defer allocator.free(formatted);
+        // Find the integer part (up to '.' or end)
+        var int_end = start;
+        while (int_end < input.len and input[int_end] != '.') int_end += 1;
+        const int_part = input[start..int_end];
+        const rest = input[int_end..];
 
-        var has_nonzero = false;
-        for (formatted) |c| {
-            if (c >= '1' and c <= '9') {
-                has_nonzero = true;
-                break;
+        if (int_part.len <= group_size) {
+            // No grouping needed
+            if (negative) {
+                return std.fmt.allocPrint(allocator, "-{s}{s}", .{ int_part, rest });
             }
-        }
-        if (!has_nonzero and self.value != 0) {
-            return std.fmt.allocPrint(allocator, "{d}", .{self.value});
-        }
-
-        if (std.mem.indexOfScalar(u8, formatted, '.')) |dot_pos| {
-            var last_nonzero = dot_pos;
-            for (formatted[dot_pos + 1 ..], dot_pos + 1..) |c, i| {
-                if (c != '0') last_nonzero = i;
-            }
-            if (last_nonzero == dot_pos) {
-                return allocator.dupe(u8, formatted[0..dot_pos]);
-            }
-            return allocator.dupe(u8, formatted[0 .. last_nonzero + 1]);
+            return std.fmt.allocPrint(allocator, "{s}{s}", .{ int_part, rest });
         }
 
-        return allocator.dupe(u8, formatted);
+        var result = std.ArrayList(u8).empty;
+        defer result.deinit(allocator);
+        if (negative) try result.append(allocator, '-');
+
+        // Add groups from right to left
+        var pos = int_part.len;
+        var groups = std.ArrayList([]const u8).empty;
+        defer groups.deinit(allocator);
+
+        while (pos > 0) {
+            const group_start = if (pos > group_size) pos - group_size else 0;
+            try groups.insert(allocator, 0, int_part[group_start..pos]);
+            pos = group_start;
+        }
+
+        for (groups.items, 0..) |group, i| {
+            if (i > 0) try result.appendSlice(allocator, separator);
+            try result.appendSlice(allocator, group);
+        }
+        try result.appendSlice(allocator, rest);
+
+        return result.toOwnedSlice(allocator);
     }
 
     fn renderBase(self: Number, allocator: std.mem.Allocator, prefix: []const u8, base: u8) ![]u8 {

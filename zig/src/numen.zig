@@ -87,7 +87,7 @@ test "exponentiation" {
 
     const result = try evaluate(allocator, "2 ^ 10", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("1024", result);
+    try std.testing.expectEqualStrings("1,024", result);
 }
 
 test "unary minus" {
@@ -167,7 +167,7 @@ test "scientific notation" {
 
     const result = try evaluate(allocator, "1e3", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("1000", result);
+    try std.testing.expectEqualStrings("1,000", result);
 }
 
 // Unit system tests
