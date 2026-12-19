@@ -152,6 +152,17 @@ pub const CompoundUnit = struct {
     }
 
     pub fn render(self: CompoundUnit, allocator: std.mem.Allocator) ![]u8 {
+        // Combine terms with same unit ID by summing exponents
+        var combined = std.StringHashMap(struct { def: UnitDef, exp: i8 }).init(allocator);
+        defer combined.deinit();
+        for (self.terms) |term| {
+            const entry = try combined.getOrPut(term.def.id);
+            if (!entry.found_existing) {
+                entry.value_ptr.* = .{ .def = term.def, .exp = 0 };
+            }
+            entry.value_ptr.exp += term.exponent;
+        }
+
         var over = std.ArrayList([]const u8).empty;
         defer {
             for (over.items) |s| allocator.free(s);
@@ -163,9 +174,13 @@ pub const CompoundUnit = struct {
             under.deinit(allocator);
         }
 
-        for (self.terms) |term| {
-            const base = term.def.symbolOf();
-            const exp = @abs(term.exponent);
+        var it = combined.iterator();
+        while (it.next()) |entry| {
+            const term_def = entry.value_ptr.def;
+            const exp_total = entry.value_ptr.exp;
+            if (exp_total == 0) continue;
+            const base = term_def.symbolOf();
+            const exp = @abs(exp_total);
             const rendered = if (exp == 1)
                 try allocator.dupe(u8, base)
             else if (exp == 2)
@@ -175,12 +190,10 @@ pub const CompoundUnit = struct {
             else
                 try std.fmt.allocPrint(allocator, "{s}^{d}", .{ base, exp });
 
-            if (term.exponent > 0) {
+            if (exp_total > 0) {
                 try over.append(allocator, rendered);
-            } else if (term.exponent < 0) {
-                try under.append(allocator, rendered);
             } else {
-                allocator.free(rendered);
+                try under.append(allocator, rendered);
             }
         }
 
