@@ -409,17 +409,30 @@ fn evalUnit(allocator: std.mem.Allocator, u: Expr.UnitExpr, unit_db: ?*unit_mod.
     const base = try eval(allocator, u.expr, unit_db);
     if (base != .number) return error.TypeMismatch;
 
-    const unit_def = try db.findUnit(u.unit_name) orelse return error.UnknownUnit;
+    // Try findUnit first (sole units)
+    if (try db.findUnit(u.unit_name)) |unit_def| {
+        // Create a compound unit with a single term
+        const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+        terms[0] = .{ .def = unit_def };
+        const compound = unit_mod.CompoundUnit{ .terms = terms };
 
-    // Create a compound unit with a single term (including duration units)
-    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
-    terms[0] = .{ .def = unit_def };
-    const compound = unit_mod.CompoundUnit{ .terms = terms };
+        var result = base.number;
+        result.unit = compound;
+        result.raw_unit = u.unit_name;
+        return .{ .number = result };
+    }
 
-    var result = base.number;
-    result.unit = compound;
-    result.raw_unit = u.unit_name;
-    return .{ .number = result };
+    // Fall back to findCompounds (compound aliases like mph, kmh, sqm)
+    var compounds = try db.findCompounds(u.unit_name);
+    defer compounds.deinit(db.allocator());
+    if (compounds.items.len > 0) {
+        var result = base.number;
+        result.unit = compounds.items[0];
+        result.raw_unit = u.unit_name;
+        return .{ .number = result };
+    }
+
+    return error.UnknownUnit;
 }
 
 fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {

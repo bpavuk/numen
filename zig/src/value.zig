@@ -139,6 +139,12 @@ pub const Number = struct {
         defer allocator.free(num_str);
 
         if (self.unit) |u| {
+            // Check for leading currency symbol on a sole unit
+            if (u.sole()) |sole_def| {
+                if (sole_def.symbol_prefix and sole_def.symbol.len > 0) {
+                    return std.fmt.allocPrint(allocator, "{s}{s}", .{ sole_def.symbol, num_str });
+                }
+            }
             const unit_str = try u.render(allocator);
             defer allocator.free(unit_str);
             if (self.is_percentage) {

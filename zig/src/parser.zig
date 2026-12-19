@@ -863,7 +863,16 @@ pub const Parser = struct {
                     if (try self.peek()) |next_tok| {
                         if (next_tok.type == .string) {
                             const unit_name = next_tok.data.string;
+                            var is_unit = false;
                             if (try self.unit_db.?.findUnit(unit_name)) |_| {
+                                is_unit = true;
+                            } else {
+                                // Also check compound aliases
+                                var compounds = try self.unit_db.?.findCompounds(unit_name);
+                                defer compounds.deinit(self.unit_db.?.allocator());
+                                if (compounds.items.len > 0) is_unit = true;
+                            }
+                            if (is_unit) {
                                 try self.advance();
                                 const unit_expr = try self.allocator().create(Expr.UnitExpr);
                                 unit_expr.* = .{ .expr = node, .unit_name = unit_name };
