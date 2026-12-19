@@ -456,6 +456,7 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         var result: i64 = 0;
         for (args_slice) |arg| {
             if (arg != .number) return error.InvalidArgumentType;
+            if (!arg.number.isInteger()) return error.InvalidArgumentType;
             result = gcd(result, @intCast(@abs(arg.number.toInt())));
         }
         return .{ .number = Number.init(@floatFromInt(result)) };
@@ -493,6 +494,7 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         if (std.mem.eql(u8, name, "round")) {
             if (args_slice.len == 2) {
                 if (args_slice[1] != .number) return error.InvalidArgumentType;
+                if (!args_slice[1].number.isInteger()) return error.InvalidArgumentType;
                 const decimals = args_slice[1].number.toInt();
                 const factor = std.math.pow(f64, 10.0, @floatFromInt(decimals));
                 result = @round(v * factor) / factor;

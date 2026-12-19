@@ -192,6 +192,36 @@ pub const Parser = struct {
             } else if (tok.type == .string) {
                 // Word operator aliases like "mod", "div", "mul"
                 op_str = tok.data.string;
+                // Check for "to" conversion operator (precedence 2, between * and comparison)
+                if (std.mem.eql(u8, op_str, "to") and min_prec <= 2) {
+                    try self.advance(); // consume "to"
+                    const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+                    if (target_tok.type != .string) return error.UnexpectedToken;
+                    const target = target_tok.data.string;
+                    try self.advance();
+
+                    // Check if it's a number format conversion
+                    const format_names = [_][]const u8{ "hex", "hexadecimal", "binary", "octal", "dec", "decimal" };
+                    for (format_names) |fmt| {
+                        if (std.mem.eql(u8, target, fmt)) {
+                            const conv = try self.allocator().create(Expr.FormatConversionExpr);
+                            conv.* = .{ .expr = lhs, .format = target };
+                            const node = try self.allocator().create(Expr);
+                            node.* = .{ .format_conversion = conv.* };
+                            lhs = node;
+                            break;
+                        }
+                    } else {
+                        // Unit conversion
+                        const conv = try self.allocator().create(Expr.ConversionExpr);
+                        conv.* = .{ .expr = lhs, .target_unit = target };
+                        const node = try self.allocator().create(Expr);
+                        node.* = .{ .conversion = conv.* };
+                        lhs = node;
+                    }
+                    continue;
+                }
+
                 op_def = findOperator(op_str) orelse break;
                 // Only treat as operator if it's an alias (not the primary id)
                 var is_alias = false;
@@ -229,45 +259,7 @@ pub const Parser = struct {
             lhs = node;
         }
 
-        // Check for "to" conversion (e.g. "10 m to ft")
-        if (min_prec <= -1) {
-            lhs = try self.parseConversion(lhs);
-        }
-
         return lhs;
-    }
-
-    fn parseConversion(self: *Parser, lhs: *Expr) ParseError!*Expr {
-        const tok = try self.peek() orelse return lhs;
-        if (tok.type != .string) return lhs;
-        if (!std.mem.eql(u8, tok.data.string, "to")) return lhs;
-
-        try self.advance();
-
-        // Parse the target (a string token)
-        const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
-        if (target_tok.type != .string) return error.UnexpectedToken;
-        const target = target_tok.data.string;
-        try self.advance();
-
-        // Check if it's a number format conversion
-        const format_names = [_][]const u8{ "hex", "hexadecimal", "binary", "octal", "dec", "decimal" };
-        for (format_names) |fmt| {
-            if (std.mem.eql(u8, target, fmt)) {
-                const conv = try self.allocator().create(Expr.FormatConversionExpr);
-                conv.* = .{ .expr = lhs, .format = target };
-                const node = try self.allocator().create(Expr);
-                node.* = .{ .format_conversion = conv.* };
-                return node;
-            }
-        }
-
-        // Otherwise it's a unit conversion
-        const conv = try self.allocator().create(Expr.ConversionExpr);
-        conv.* = .{ .expr = lhs, .target_unit = target };
-        const node = try self.allocator().create(Expr);
-        node.* = .{ .conversion = conv.* };
-        return node;
     }
 
     fn parseUnary(self: *Parser) ParseError!*Expr {
