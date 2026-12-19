@@ -1,5 +1,6 @@
 const std = @import("std");
 const value = @import("value.zig");
+const datetime_mod = @import("datetime.zig");
 
 pub const Expr = union(enum) {
     number: value.Number,
@@ -9,10 +10,10 @@ pub const Expr = union(enum) {
     unary: Unary,
     function_call: FunctionCall,
     paren: *Expr,
-    /// A number followed by a unit, e.g. "5 km"
     unit: UnitExpr,
-    /// A conversion, e.g. "10 m to ft"
     conversion: ConversionExpr,
+    datetime: datetime_mod.DateTime,
+    duration: datetime_mod.Duration,
 
     pub const Binary = struct {
         op: []const u8,

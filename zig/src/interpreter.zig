@@ -3,6 +3,7 @@ const value = @import("value.zig");
 const ast = @import("ast.zig");
 const functions = @import("functions.zig");
 const unit_mod = @import("unit.zig");
+const datetime_mod = @import("datetime.zig");
 
 const Value = value.Value;
 const Number = value.Number;
@@ -27,6 +28,8 @@ pub fn eval(allocator: std.mem.Allocator, expr: *const Expr, unit_db: ?*unit_mod
         .number => |n| .{ .number = n },
         .string => |s| .{ .string = s },
         .boolean => |b| .{ .boolean = b },
+        .datetime => |dt| .{ .datetime = dt },
+        .duration => |d| .{ .duration = d },
         .paren => |inner| eval(allocator, inner, unit_db),
         .unary => |u| evalUnary(allocator, u, unit_db),
         .binary => |b| evalBinary(allocator, b, unit_db),
@@ -58,6 +61,37 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
     const lhs = try eval(allocator, b.lhs, unit_db);
     const rhs = try eval(allocator, b.rhs, unit_db);
     const op = b.op;
+
+    // Datetime + duration, datetime - duration
+    if (lhs == .datetime and rhs == .duration) {
+        if (std.mem.eql(u8, op, "+")) return .{ .datetime = lhs.datetime.addDuration(rhs.duration) };
+        if (std.mem.eql(u8, op, "-")) return .{ .datetime = lhs.datetime.subDuration(rhs.duration) };
+    }
+    if (lhs == .duration and rhs == .datetime) {
+        if (std.mem.eql(u8, op, "+")) return .{ .datetime = rhs.datetime.addDuration(lhs.duration) };
+    }
+    // Duration +/- Duration
+    if (lhs == .duration and rhs == .duration) {
+        if (std.mem.eql(u8, op, "+")) return .{ .duration = lhs.duration.add(rhs.duration) };
+        if (std.mem.eql(u8, op, "-")) return .{ .duration = lhs.duration.sub(rhs.duration) };
+    }
+    // Datetime - Datetime = Duration
+    if (lhs == .datetime and rhs == .datetime) {
+        if (std.mem.eql(u8, op, "-")) return .{ .duration = lhs.datetime.diff(rhs.datetime) };
+    }
+    // Datetime comparisons
+    if (lhs == .datetime and rhs == .datetime) {
+        if (std.mem.eql(u8, op, "==")) return .{ .boolean = lhs.datetime.eql(rhs.datetime) };
+        if (std.mem.eql(u8, op, "!=")) return .{ .boolean = !lhs.datetime.eql(rhs.datetime) };
+        if (std.mem.eql(u8, op, "<")) return .{ .boolean = lhs.datetime.lessThan(rhs.datetime) };
+        if (std.mem.eql(u8, op, "<=")) {
+            return .{ .boolean = lhs.datetime.lessThan(rhs.datetime) or lhs.datetime.eql(rhs.datetime) };
+        }
+        if (std.mem.eql(u8, op, ">")) return .{ .boolean = !lhs.datetime.lessThan(rhs.datetime) and !lhs.datetime.eql(rhs.datetime) };
+        if (std.mem.eql(u8, op, ">=")) {
+            return .{ .boolean = !lhs.datetime.lessThan(rhs.datetime) };
+        }
+    }
 
     // Logical operators
     if (std.mem.eql(u8, op, "&&")) {
@@ -131,6 +165,25 @@ fn evalUnit(allocator: std.mem.Allocator, u: Expr.UnitExpr, unit_db: ?*unit_mod.
     if (base != .number) return error.TypeMismatch;
 
     const unit_def = try db.findUnit(u.unit_name) orelse return error.UnknownUnit;
+
+    // If this is a duration unit, return a Duration value
+    if (std.mem.eql(u8, unit_def.dimension, unit_mod.dimensions.DURATION)) {
+        const factor = unit_def.factor;
+        const total_seconds: i64 = @intFromFloat(base.number.value * factor);
+        var dur = datetime_mod.Duration.fromSeconds(total_seconds);
+        // Handle fractional seconds
+        const frac = base.number.value * factor - @as(f64, @floatFromInt(total_seconds));
+        if (frac != 0) {
+            dur.nanoseconds = @intFromFloat(frac * 1_000_000_000);
+        }
+        // Handle years/months specially
+        if (std.mem.eql(u8, unit_def.id, "year") or std.mem.eql(u8, unit_def.id, "yr")) {
+            dur = datetime_mod.Duration{ .years = @intFromFloat(base.number.value) };
+        } else if (std.mem.eql(u8, unit_def.id, "month") or std.mem.eql(u8, unit_def.id, "mo")) {
+            dur = datetime_mod.Duration{ .months = @intFromFloat(base.number.value) };
+        }
+        return .{ .duration = dur };
+    }
 
     // Create a compound unit with a single term
     const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);

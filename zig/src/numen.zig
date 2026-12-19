@@ -277,3 +277,36 @@ test "add with same unit: 1 km + 2 km" {
     defer allocator.free(result);
     try std.testing.expectEqualStrings("3km", result);
 }
+
+// Datetime/Duration expression tests
+test "datetime literal" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "2024-01-15T10:30:00Z", .{});
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("2024-01-15T10:30:00Z", result);
+}
+
+test "date literal" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "2024-01-15", .{});
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("2024-01-15T00:00:00Z", result);
+}
+
+test "duration: 5 days" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "5 days", .{});
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("5 days", result);
+}
+
+test "duration: 2 hours" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "2 hours", .{});
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("2 hrs", result);
+}

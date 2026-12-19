@@ -3,6 +3,7 @@ const lexer_mod = @import("lexer.zig");
 const ast_mod = @import("ast.zig");
 const value = @import("value.zig");
 const unit_mod = @import("unit.zig");
+const datetime_mod = @import("datetime.zig");
 
 const Token = lexer_mod.Token;
 const TokenType = lexer_mod.TokenType;
@@ -80,7 +81,25 @@ pub const Parser = struct {
     }
 
     pub fn parse(self: *Parser) ParseError!*Expr {
+        // Try to parse the entire input as a datetime literal first
+        const input = self.lexer.data;
+        if (try self.tryParseDateTime(input)) |dt| {
+            const node = try self.allocator().create(Expr);
+            node.* = .{ .datetime = dt };
+            return node;
+        }
         return self.parseExpression(-1);
+    }
+
+    fn tryParseDateTime(self: *Parser, input: []const u8) ParseError!?datetime_mod.DateTime {
+        // Quick check: does it look like an ISO date? YYYY-MM-DD...
+        if (input.len < 10) return null;
+        if (input[4] != '-' or input[7] != '-') return null;
+        if (!std.ascii.isDigit(input[0]) or !std.ascii.isDigit(input[1]) or
+            !std.ascii.isDigit(input[2]) or !std.ascii.isDigit(input[3])) return null;
+
+        const dt = datetime_mod.DateTime.parse(self.arena.allocator(), input) catch return null;
+        return dt;
     }
 
     fn allocator(self: *Parser) std.mem.Allocator {
