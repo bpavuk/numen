@@ -649,7 +649,7 @@ pub const UnitDatabase = struct {
 
     pub fn conversionRatio(self: *UnitDatabase, from: CompoundUnit, to: CompoundUnit) !f64 {
         // Build a map of unit id → net exponent
-        var net = std.AutoHashMap([]const u8, struct { def: UnitDef, exp: i32 }).init(self.allocator());
+        var net = std.StringHashMap(struct { def: UnitDef, exp: i32 }).init(self.allocator());
         defer net.deinit();
 
         for (from.terms) |term| {

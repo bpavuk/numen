@@ -742,7 +742,7 @@ pub const Parser = struct {
                 // Word operator aliases like "mod", "div", "mul"
                 op_str = tok.data.string;
                 // Check for "to" conversion operator (precedence 2, between * and comparison)
-                if (std.mem.eql(u8, op_str, "to") and min_prec <= 2) {
+                if ((std.mem.eql(u8, op_str, "to") or std.mem.eql(u8, op_str, "in")) and min_prec <= 2) {
                     try self.advance(); // consume "to"
                     const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
                     if (target_tok.type != .string) return error.UnexpectedToken;

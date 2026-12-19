@@ -425,22 +425,54 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
     if (base != .number) return error.TypeMismatch;
     if (base.number.unit == null) return error.TypeMismatch;
 
-    const target_def = try db.findUnit(c.target_unit) orelse return error.UnknownUnit;
-
-    // Get the source unit (must be a sole unit for now)
     const source_compound = base.number.unit.?;
-    const source_def = source_compound.sole() orelse return error.DimensionMismatch;
 
-    const converted = db.convert(base.number.value, source_def, target_def) catch return error.DimensionMismatch;
+    // If both are sole units, use convert (handles offsets like Celsius→Fahrenheit)
+    if (source_compound.sole()) |source_def| {
+        if (try db.findUnit(c.target_unit)) |target_def| {
+            if (target_def.dimension.len > 0) {
+                const converted = db.convert(base.number.value, source_def, target_def) catch {
+                    // Fall back to compound conversion
+                    return evalConversionCompound(allocator, base, c.target_unit, db);
+                };
+                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                terms[0] = .{ .def = target_def };
+                const target_compound = unit_mod.CompoundUnit{ .terms = terms };
+                var result = base.number;
+                result.value = converted;
+                result.unit = target_compound;
+                result.raw_unit = c.target_unit;
+                return .{ .number = result };
+            }
+        }
+    }
 
-    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
-    terms[0] = .{ .def = target_def };
-    const target_compound = unit_mod.CompoundUnit{ .terms = terms };
+    // Compound unit conversion
+    return evalConversionCompound(allocator, base, c.target_unit, db);
+}
+
+fn evalConversionCompound(allocator: std.mem.Allocator, base: Value, target_unit: []const u8, db: *unit_mod.UnitDatabase) EvalError!Value {
+    _ = allocator;
+    // Find target compound unit (supports aliases like sqm, kmh, mph)
+    var target_compounds = try db.findCompounds(target_unit);
+    defer target_compounds.deinit(db.allocator());
+    if (target_compounds.items.len == 0) return error.UnknownUnit;
+    const target_compound = target_compounds.items[0];
+
+    const source_compound = base.number.unit.?;
+
+    // Check dimension compatibility
+    const source_dim = source_compound.dimension();
+    const target_dim = target_compound.dimension();
+    if (!source_dim.eql(target_dim)) return error.DimensionMismatch;
+
+    // Compute conversion ratio
+    const ratio = db.conversionRatio(source_compound, target_compound) catch return error.DimensionMismatch;
 
     var result = base.number;
-    result.value = converted;
+    result.value = base.number.value * ratio;
     result.unit = target_compound;
-    result.raw_unit = c.target_unit;
+    result.raw_unit = target_unit;
     return .{ .number = result };
 }
 
