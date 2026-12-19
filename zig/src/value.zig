@@ -139,6 +139,21 @@ pub const Number = struct {
         defer allocator.free(num_str);
 
         if (self.unit) |u| {
+            // Check for leading currency symbol (sole or compound with currency)
+            if (u.leadingCurrency()) |currency| {
+                // Render the rest of the unit without the currency symbol
+                const unit_str = try u.render(allocator);
+                defer allocator.free(unit_str);
+                // The rendered unit starts with the currency symbol; strip it
+                const rest = if (std.mem.startsWith(u8, unit_str, currency.symbol))
+                    unit_str[currency.symbol.len..]
+                else
+                    unit_str;
+                if (rest.len == 0) {
+                    return std.fmt.allocPrint(allocator, "{s}{s}", .{ currency.symbol, num_str });
+                }
+                return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ currency.symbol, num_str, rest });
+            }
             // Check for leading currency symbol on a sole unit
             if (u.sole()) |sole_def| {
                 if (sole_def.symbol_prefix and sole_def.symbol.len > 0) {
