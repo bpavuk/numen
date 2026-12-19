@@ -37,11 +37,12 @@ pub fn evaluate(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOption
     var db = UnitDatabase.init(allocator);
     defer db.deinit();
 
-    var p = parser.Parser.initWithUnits(allocator, expr, &db);
+    var p: parser.Parser = undefined;
+    p.initWithUnits(allocator, expr, &db);
     defer p.deinit();
 
     const root = try p.parse();
-    const result = try interpreter.eval(allocator, root, &db);
+    const result = try interpreter.eval(p.arena.allocator(), root, &db);
     return result.toString(allocator);
 }
 
@@ -51,11 +52,12 @@ pub fn compute(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOptions
     var db = UnitDatabase.init(allocator);
     defer db.deinit();
 
-    var p = parser.Parser.initWithUnits(allocator, expr, &db);
+    var p: parser.Parser = undefined;
+    p.initWithUnits(allocator, expr, &db);
     defer p.deinit();
 
     const root = try p.parse();
-    return interpreter.eval(allocator, root, &db);
+    return interpreter.eval(p.arena.allocator(), root, &db);
 }
 
 // Tests

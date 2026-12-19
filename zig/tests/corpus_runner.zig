@@ -40,20 +40,18 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
                 result.passed += 1;
             } else {
                 result.failed += 1;
-                if (result.failures.items.len < 20) {
-                    const owned_expr = try allocator.dupe(u8, expr);
-                    const owned_expected = try allocator.dupe(u8, expected);
-                    const owned_actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)});
-                    result.failures.append(allocator, .{
-                        .expr = owned_expr,
-                        .expected = owned_expected,
-                        .actual = owned_actual,
-                    }) catch {
-                        allocator.free(owned_expr);
-                        allocator.free(owned_expected);
-                        allocator.free(owned_actual);
-                    };
-                }
+                const owned_expr = try allocator.dupe(u8, expr);
+                const owned_expected = try allocator.dupe(u8, expected);
+                const owned_actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)});
+                result.failures.append(allocator, .{
+                    .expr = owned_expr,
+                    .expected = owned_expected,
+                    .actual = owned_actual,
+                }) catch {
+                    allocator.free(owned_expr);
+                    allocator.free(owned_expected);
+                    allocator.free(owned_actual);
+                };
             }
             continue;
         };
@@ -63,20 +61,18 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
         if (expects_error) {
             // Error was expected but we got a result — failure
             result.failed += 1;
-            if (result.failures.items.len < 20) {
-                const owned_expr = try allocator.dupe(u8, expr);
-                const owned_expected = try allocator.dupe(u8, expected);
-                const owned_actual = try allocator.dupe(u8, actual);
-                result.failures.append(allocator, .{
-                    .expr = owned_expr,
-                    .expected = owned_expected,
-                    .actual = owned_actual,
-                }) catch {
-                    allocator.free(owned_expr);
-                    allocator.free(owned_expected);
-                    allocator.free(owned_actual);
-                };
-            }
+            const owned_expr = try allocator.dupe(u8, expr);
+            const owned_expected = try allocator.dupe(u8, expected);
+            const owned_actual = try allocator.dupe(u8, actual);
+            result.failures.append(allocator, .{
+                .expr = owned_expr,
+                .expected = owned_expected,
+                .actual = owned_actual,
+            }) catch {
+                allocator.free(owned_expr);
+                allocator.free(owned_expected);
+                allocator.free(owned_actual);
+            };
             continue;
         }
 
@@ -84,20 +80,18 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
             result.passed += 1;
         } else {
             result.failed += 1;
-            if (result.failures.items.len < 20) {
-                const owned_expr = try allocator.dupe(u8, expr);
-                const owned_expected = try allocator.dupe(u8, expected);
-                const owned_actual = try allocator.dupe(u8, actual);
-                result.failures.append(allocator, .{
-                    .expr = owned_expr,
-                    .expected = owned_expected,
-                    .actual = owned_actual,
-                }) catch {
-                    allocator.free(owned_expr);
-                    allocator.free(owned_expected);
-                    allocator.free(owned_actual);
-                };
-            }
+            const owned_expr = try allocator.dupe(u8, expr);
+            const owned_expected = try allocator.dupe(u8, expected);
+            const owned_actual = try allocator.dupe(u8, actual);
+            result.failures.append(allocator, .{
+                .expr = owned_expr,
+                .expected = owned_expected,
+                .actual = owned_actual,
+            }) catch {
+                allocator.free(owned_expr);
+                allocator.free(owned_expected);
+                allocator.free(owned_actual);
+            };
         }
     }
 
@@ -126,46 +120,64 @@ pub const CorpusResult = struct {
     }
 };
 
-test "corpus: arithmetic" {
-    const allocator = std.testing.allocator;
-    var result = try runCorpus(allocator, "tests/corpus/arithmetic.corpus");
+fn runAndReport(allocator: std.mem.Allocator, name: []const u8, path: []const u8) !void {
+    var result = try runCorpus(allocator, path);
     defer result.deinit(allocator);
 
-    std.debug.print("\narithmetic.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
+    std.debug.print("\n{s}: {d}/{d} passed\n", .{ name, result.passed, result.total });
     for (result.failures.items) |f| {
         std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
     }
+}
+
+test "corpus: arithmetic" {
+    try runAndReport(std.testing.allocator, "arithmetic.corpus", "tests/corpus/arithmetic.corpus");
 }
 
 test "corpus: compare" {
-    const allocator = std.testing.allocator;
-    var result = try runCorpus(allocator, "tests/corpus/compare.corpus");
-    defer result.deinit(allocator);
-
-    std.debug.print("\ncompare.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
-    for (result.failures.items) |f| {
-        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
-    }
+    try runAndReport(std.testing.allocator, "compare.corpus", "tests/corpus/compare.corpus");
 }
 
 test "corpus: logic" {
-    const allocator = std.testing.allocator;
-    var result = try runCorpus(allocator, "tests/corpus/logic.corpus");
-    defer result.deinit(allocator);
-
-    std.debug.print("\nlogic.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
-    for (result.failures.items) |f| {
-        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
-    }
+    try runAndReport(std.testing.allocator, "logic.corpus", "tests/corpus/logic.corpus");
 }
 
 test "corpus: functions" {
-    const allocator = std.testing.allocator;
-    var result = try runCorpus(allocator, "tests/corpus/functions.corpus");
-    defer result.deinit(allocator);
+    try runAndReport(std.testing.allocator, "functions.corpus", "tests/corpus/functions.corpus");
+}
 
-    std.debug.print("\nfunctions.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
-    for (result.failures.items) |f| {
-        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
-    }
+test "corpus: units" {
+    try runAndReport(std.testing.allocator, "units.corpus", "tests/corpus/units.corpus");
+}
+
+test "corpus: datetime" {
+    try runAndReport(std.testing.allocator, "datetime.corpus", "tests/corpus/datetime.corpus");
+}
+
+test "corpus: duration" {
+    try runAndReport(std.testing.allocator, "duration.corpus", "tests/corpus/duration.corpus");
+}
+
+test "corpus: ambiguity" {
+    try runAndReport(std.testing.allocator, "ambiguity.corpus", "tests/corpus/ambiguity.corpus");
+}
+
+test "corpus: errors" {
+    try runAndReport(std.testing.allocator, "errors.corpus", "tests/corpus/errors.corpus");
+}
+
+test "corpus: fault-tolerance" {
+    try runAndReport(std.testing.allocator, "fault-tolerance.corpus", "tests/corpus/fault-tolerance.corpus");
+}
+
+test "corpus: nlp" {
+    try runAndReport(std.testing.allocator, "nlp.corpus", "tests/corpus/nlp.corpus");
+}
+
+test "corpus: prime" {
+    try runAndReport(std.testing.allocator, "prime.corpus", "tests/corpus/prime.corpus");
+}
+
+test "corpus: strings" {
+    try runAndReport(std.testing.allocator, "strings.corpus", "tests/corpus/strings.corpus");
 }

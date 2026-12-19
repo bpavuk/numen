@@ -61,23 +61,20 @@ pub const Parser = struct {
     current: ?Token = null,
     has_current: bool = false,
 
-    pub fn init(backing_allocator: std.mem.Allocator, input: []const u8) Parser {
-        var parser = Parser{
-            .arena = std.heap.ArenaAllocator.init(backing_allocator),
-            .lexer = undefined,
-        };
-        parser.lexer = lexer_mod.Lexer.init(parser.arena.allocator(), input);
-        return parser;
+    pub fn init(self: *Parser, backing_allocator: std.mem.Allocator, input: []const u8) void {
+        self.arena = std.heap.ArenaAllocator.init(backing_allocator);
+        self.lexer = lexer_mod.Lexer.init(self.arena.allocator(), input);
+        self.unit_db = null;
+        self.current = null;
+        self.has_current = false;
     }
 
-    pub fn initWithUnits(backing_allocator: std.mem.Allocator, input: []const u8, unit_db: *unit_mod.UnitDatabase) Parser {
-        var parser = Parser{
-            .arena = std.heap.ArenaAllocator.init(backing_allocator),
-            .lexer = undefined,
-            .unit_db = unit_db,
-        };
-        parser.lexer = lexer_mod.Lexer.init(parser.arena.allocator(), input);
-        return parser;
+    pub fn initWithUnits(self: *Parser, backing_allocator: std.mem.Allocator, input: []const u8, unit_db: *unit_mod.UnitDatabase) void {
+        self.arena = std.heap.ArenaAllocator.init(backing_allocator);
+        self.lexer = lexer_mod.Lexer.init(self.arena.allocator(), input);
+        self.unit_db = unit_db;
+        self.current = null;
+        self.has_current = false;
     }
 
     pub fn deinit(self: *Parser) void {

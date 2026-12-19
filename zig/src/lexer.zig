@@ -252,7 +252,10 @@ pub const Lexer = struct {
                         self.cursor += 1;
                         if (self.cursor < self.data.len) {
                             try string_lit.append(self.allocator, self.data[self.cursor]);
+                            self.cursor += 1;
                         }
+                        // If backslash is last char, cursor is now at data.len, loop will exit
+                        continue;
                     } else {
                         try string_lit.append(self.allocator, c);
                     }
