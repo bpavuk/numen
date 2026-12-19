@@ -150,19 +150,29 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
         std.mem.eql(u8, op, "<") or std.mem.eql(u8, op, "<=") or
         std.mem.eql(u8, op, ">") or std.mem.eql(u8, op, ">="))
     {
-        if (lhs == .number and rhs == .number and unit_db != null) {
-            const l = lhs.number;
-            const r = rhs.number;
-            const l_val = l.value;
-            var r_val = r.value;
+        // Handle boolean-number comparison (for chained comparisons)
+        var l_num: ?f64 = null;
+        var r_num: ?f64 = null;
+        if (lhs == .number) l_num = lhs.number.value;
+        if (lhs == .boolean) l_num = if (lhs.boolean) 1.0 else 0.0;
+        if (rhs == .number) r_num = rhs.number.value;
+        if (rhs == .boolean) r_num = if (rhs.boolean) 1.0 else 0.0;
+
+        if (l_num != null and r_num != null) {
+            const l_val = l_num.?;
+            var r_val = r_num.?;
 
             // If both have units, convert rhs to lhs's unit
-            if (l.unit != null and r.unit != null) {
-                const db = unit_db.?;
-                if (l.unit.?.sole()) |l_sole| {
-                    if (r.unit.?.sole()) |r_sole| {
-                        if (std.mem.eql(u8, l_sole.dimension, r_sole.dimension)) {
-                            r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+            if (lhs == .number and rhs == .number and unit_db != null) {
+                const l = lhs.number;
+                const r = rhs.number;
+                if (l.unit != null and r.unit != null) {
+                    const db = unit_db.?;
+                    if (l.unit.?.sole()) |l_sole| {
+                        if (r.unit.?.sole()) |r_sole| {
+                            if (std.mem.eql(u8, l_sole.dimension, r_sole.dimension)) {
+                                r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                            }
                         }
                     }
                 }
