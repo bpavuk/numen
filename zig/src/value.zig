@@ -227,24 +227,9 @@ pub const Number = struct {
         const exponent: i32 = @intFromFloat(@floor(@log10(abs_val)));
         const mantissa = value / std.math.pow(f64, 10.0, @floatFromInt(exponent));
 
-        // Format mantissa with 6 decimal places, strip trailing zeros
-        const mantissa_full = try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
-        defer allocator.free(mantissa_full);
-
-        // Strip trailing zeros
-        var end = mantissa_full.len;
-        if (std.mem.indexOfScalar(u8, mantissa_full, '.')) |dot| {
-            var last_nonzero = dot;
-            for (mantissa_full[dot + 1 ..], dot + 1..) |c, i| {
-                if (c != '0') last_nonzero = i;
-            }
-            if (last_nonzero == dot) {
-                end = dot;
-            } else {
-                end = last_nonzero + 1;
-            }
-        }
-        const mantissa_str = mantissa_full[0..end];
+        // Format mantissa with exactly 6 decimal places (corpus expects 1.000000e+40)
+        const mantissa_str = try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
+        defer allocator.free(mantissa_str);
 
         const sign: []const u8 = if (exponent >= 0) "+" else "-";
         const abs_exp: u32 = @intCast(@abs(exponent));

@@ -338,6 +338,36 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     const name = fc.name;
     const args_slice = args.items;
 
+    // Financial functions (case-insensitive)
+    if (std.ascii.eqlIgnoreCase(name, "rri")) {
+        if (args_slice.len != 3) return error.InvalidArgumentCount;
+        if (args_slice[0] != .number or args_slice[1] != .number or args_slice[2] != .number) return error.InvalidArgumentType;
+        const nper = args_slice[0].number.value;
+        const pv = args_slice[1].number.value;
+        const fv = args_slice[2].number.value;
+        if (nper == 0 or pv == 0) return error.InvalidArgumentType;
+        const result = std.math.pow(f64, fv / pv, 1.0 / nper) - 1.0;
+        return .{ .number = Number.init(result) };
+    }
+    if (std.ascii.eqlIgnoreCase(name, "effect")) {
+        if (args_slice.len != 2) return error.InvalidArgumentCount;
+        if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
+        const rate = args_slice[0].number.value;
+        const nper = args_slice[1].number.value;
+        if (nper == 0) return error.InvalidArgumentType;
+        const result = std.math.pow(f64, 1.0 + rate / nper, nper) - 1.0;
+        return .{ .number = Number.init(result) };
+    }
+    if (std.ascii.eqlIgnoreCase(name, "nominal")) {
+        if (args_slice.len != 2) return error.InvalidArgumentCount;
+        if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
+        const eff = args_slice[0].number.value;
+        const nper = args_slice[1].number.value;
+        if (nper == 0) return error.InvalidArgumentType;
+        const result = nper * (std.math.pow(f64, 1.0 + eff, 1.0 / nper) - 1.0);
+        return .{ .number = Number.init(result) };
+    }
+
     // Multi-arg math functions (check before single-arg to handle log(x, base))
     if (std.mem.eql(u8, name, "log") and args_slice.len == 2) {
         if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
