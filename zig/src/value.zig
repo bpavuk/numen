@@ -1,6 +1,7 @@
 const std = @import("std");
 const unit_mod = @import("unit.zig");
 const datetime_mod = @import("datetime.zig");
+const exact_render = @import("exact_render.zig");
 
 pub const NumberOutputFormat = enum {
     decimal,
@@ -178,6 +179,11 @@ pub const Number = struct {
             // Zig's {e} format produces e.g. "1.234568e2" — we need "1.234568e+02"
             // Let me parse and reformat
             return formatScientific(allocator, self.value);
+        }
+
+        // For integers beyond f64's exact decimal range, use exact bit-level rendering
+        if (self.isInteger() and abs_val > 9.007199254740992e15) { // 2^53
+            return exact_render.renderExactInteger(allocator, self.value);
         }
 
         var raw: []u8 = undefined;
