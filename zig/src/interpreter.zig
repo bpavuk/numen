@@ -334,25 +334,37 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                     }
                 }
                 if (l.unit != null and r.unit != null) {
-                    // Both have units: convert rhs to lhs's unit if compatible, then combine
+                    // Both have units: reconcile by larger factor, then combine
                     const l_dim = l.unit.?.dimension();
                     const r_dim = r.unit.?.dimension();
+                    var l_val = l.value;
                     var r_val = r.value;
+                    var l_unit = l.unit.?;
                     var r_unit = r.unit.?;
                     if (l_dim.eql(r_dim)) {
-                        // Same dimension: convert rhs to lhs's unit
+                        // Same dimension: larger factor wins
                         if (l.unit.?.sole()) |l_sole| {
                             if (r.unit.?.sole()) |r_sole| {
-                                r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
-                                // After conversion, rhs unit becomes lhs unit
-                                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
-                                terms[0] = .{ .def = l_sole };
-                                r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                const l_factor = db.factorOf(l_sole) catch l_sole.factor;
+                                const r_factor = db.factorOf(r_sole) catch r_sole.factor;
+                                if (l_factor >= r_factor) {
+                                    // Keep lhs unit, convert rhs
+                                    r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                    terms[0] = .{ .def = l_sole };
+                                    r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                } else {
+                                    // Keep rhs unit, convert lhs
+                                    l_val = db.convert(l.value, l_sole, r_sole) catch l.value;
+                                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                    terms[0] = .{ .def = r_sole };
+                                    l_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                }
                             }
                         }
                     }
-                    result.value = l.value * r_val;
-                    result.unit = try l.unit.?.mul(r_unit, db.allocator());
+                    result.value = l_val * r_val;
+                    result.unit = try l_unit.mul(r_unit, db.allocator());
                 } else if (l.unit != null) {
                     result.unit = l.unit;
                 } else if (r.unit != null) {
@@ -391,23 +403,34 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                     }
                 }
                 if (l.unit != null and r.unit != null) {
-                    // Both have units: convert rhs to lhs's unit if compatible, then combine
+                    // Both have units: reconcile by larger factor, then combine
                     const l_dim = l.unit.?.dimension();
                     const r_dim = r.unit.?.dimension();
+                    var l_val = l.value;
                     var r_val = r.value;
+                    var l_unit = l.unit.?;
                     var r_unit = r.unit.?;
                     if (l_dim.eql(r_dim)) {
                         if (l.unit.?.sole()) |l_sole| {
                             if (r.unit.?.sole()) |r_sole| {
-                                r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
-                                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
-                                terms[0] = .{ .def = l_sole };
-                                r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                const l_factor = db.factorOf(l_sole) catch l_sole.factor;
+                                const r_factor = db.factorOf(r_sole) catch r_sole.factor;
+                                if (l_factor >= r_factor) {
+                                    r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                    terms[0] = .{ .def = l_sole };
+                                    r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                } else {
+                                    l_val = db.convert(l.value, l_sole, r_sole) catch l.value;
+                                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                    terms[0] = .{ .def = r_sole };
+                                    l_unit = unit_mod.CompoundUnit{ .terms = terms };
+                                }
                             }
                         }
                     }
-                    result.value = l.value / r_val;
-                    result.unit = try l.unit.?.div(r_unit, db.allocator());
+                    result.value = l_val / r_val;
+                    result.unit = try l_unit.div(r_unit, db.allocator());
                 } else if (l.unit != null) {
                     result.unit = l.unit;
                 } else if (r.unit != null) {
