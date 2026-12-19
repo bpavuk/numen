@@ -131,10 +131,23 @@ pub const Parser = struct {
 
             var op_str: []const u8 = undefined;
             var op_def: OperatorDef = undefined;
+            var implicit = false;
 
             if (tok.type == .operator) {
                 op_str = tok.data.operator;
-                op_def = findOperator(op_str) orelse break;
+                // Implicit multiplication: number/paren followed by (
+                if (std.mem.eql(u8, op_str, "(") and min_prec <= 4) {
+                    // Check if LHS is a value that can be multiplied
+                    if (lhs.* == .number or lhs.* == .paren) {
+                        op_str = "*";
+                        op_def = findOperator("*").?;
+                        implicit = true;
+                    } else {
+                        break;
+                    }
+                } else {
+                    op_def = findOperator(op_str) orelse break;
+                }
             } else if (tok.type == .string) {
                 // Word operator aliases like "mod", "div", "mul"
                 op_str = tok.data.string;
@@ -148,13 +161,22 @@ pub const Parser = struct {
                     }
                 }
                 if (!is_alias) break;
+            } else if (tok.type == .number and min_prec <= 4) {
+                // Implicit multiplication: paren followed by number: (1+5)2
+                if (lhs.* == .paren) {
+                    op_str = "*";
+                    op_def = findOperator("*").?;
+                    implicit = true;
+                } else {
+                    break;
+                }
             } else {
                 break;
             }
 
             if (op_def.precedence < min_prec) break;
 
-            try self.advance();
+            if (!implicit) try self.advance();
 
             const next_min = if (op_def.right_associative) op_def.precedence else op_def.precedence + 1;
             const rhs = try self.parseExpression(next_min);

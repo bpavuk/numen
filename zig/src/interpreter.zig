@@ -311,18 +311,43 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         if (args_slice.len != 2) return error.InvalidArgumentCount;
         if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
         if (std.mem.eql(u8, name, "atan2")) {
-            return .{ .number = Number.init(std.math.atan2(args_slice[0].number.value, args_slice[1].number.value)) };
+            var result = Number.init(std.math.atan2(args_slice[0].number.value, args_slice[1].number.value));
+            // atan2 returns an angle in radians
+            if (unit_db) |db| {
+                if (try db.findUnit("radian")) |rd| {
+                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                    terms[0] = .{ .def = rd };
+                    result.unit = .{ .terms = terms };
+                }
+            }
+            return .{ .number = result };
         }
         if (std.mem.eql(u8, name, "pow")) {
             return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
         }
         if (std.mem.eql(u8, name, "root")) {
-            // root(x, n) = x^(1/n)
+            // root(x, n) = x^(1/n), handling negative x with odd n
             const x = args_slice[0].number.value;
             const n = args_slice[1].number.value;
             if (n == 0) return error.InvalidArgumentType;
+            if (x < 0 and @rem(n, 2) != 0) {
+                // Odd root of negative number
+                const abs_result = std.math.pow(f64, -x, 1.0 / n);
+                return .{ .number = Number.init(-abs_result) };
+            }
             return .{ .number = Number.init(std.math.pow(f64, x, 1.0 / n)) };
         }
+    }
+
+    // gcd with variable args
+    if (std.mem.eql(u8, name, "gcd")) {
+        if (args_slice.len == 0) return error.InvalidArgumentCount;
+        var result: i64 = 0;
+        for (args_slice) |arg| {
+            if (arg != .number) return error.InvalidArgumentType;
+            result = gcd(result, @intCast(@abs(arg.number.toInt())));
+        }
+        return .{ .number = Number.init(@floatFromInt(result)) };
     }
 
     // min/max with variable args
@@ -351,18 +376,38 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     if (std.mem.eql(u8, name, "round") or std.mem.eql(u8, name, "floor") or std.mem.eql(u8, name, "ceil") or
         std.mem.eql(u8, name, "trunc"))
     {
-        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        if (args_slice.len < 1 or args_slice[0] != .number) return error.InvalidArgumentType;
         const v = args_slice[0].number.value;
-        const result = if (std.mem.eql(u8, name, "round"))
-            @round(v)
-        else if (std.mem.eql(u8, name, "floor"))
-            @floor(v)
-        else if (std.mem.eql(u8, name, "ceil"))
-            @ceil(v)
-        else
-            @trunc(v);
+        var result: f64 = undefined;
+        if (std.mem.eql(u8, name, "round")) {
+            if (args_slice.len == 2) {
+                if (args_slice[1] != .number) return error.InvalidArgumentType;
+                const decimals = args_slice[1].number.toInt();
+                const factor = std.math.pow(f64, 10.0, @floatFromInt(decimals));
+                result = @round(v * factor) / factor;
+            } else {
+                result = @round(v);
+            }
+        } else if (std.mem.eql(u8, name, "floor")) {
+            result = @floor(v);
+        } else if (std.mem.eql(u8, name, "ceil")) {
+            result = @ceil(v);
+        } else {
+            result = @trunc(v);
+        }
         return .{ .number = Number.init(result) };
     }
 
     return error.UnknownFunction;
+}
+
+fn gcd(a: i64, b: i64) i64 {
+    var x: u64 = @intCast(@abs(a));
+    var y: u64 = @intCast(@abs(b));
+    while (y != 0) {
+        const t = y;
+        y = x % y;
+        x = t;
+    }
+    return @intCast(x);
 }
