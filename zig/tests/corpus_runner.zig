@@ -21,18 +21,52 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
         // Find the => separator
         const arrow = std.mem.indexOf(u8, trimmed, "=>") orelse continue;
         const expr = std.mem.trim(u8, trimmed[0..arrow], " \t");
-        const expected = std.mem.trim(u8, trimmed[arrow + 2 ..], " \t");
+        var expected = std.mem.trim(u8, trimmed[arrow + 2 ..], " \t");
 
         if (expr.len == 0 or expected.len == 0) continue;
 
         result.total += 1;
 
+        // Check if expected is an error expectation (!error ...)
+        const expects_error = std.mem.startsWith(u8, expected, "!error");
+        if (expects_error) {
+            expected = std.mem.trim(u8, expected["!error".len..], " ");
+        }
+
         const actual = numen.evaluate(allocator, expr, .{}) catch |err| {
+            // We got an error
+            if (expects_error) {
+                // Error was expected — this is a pass
+                result.passed += 1;
+            } else {
+                result.failed += 1;
+                if (result.failures.items.len < 20) {
+                    const owned_expr = try allocator.dupe(u8, expr);
+                    const owned_expected = try allocator.dupe(u8, expected);
+                    const owned_actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)});
+                    result.failures.append(allocator, .{
+                        .expr = owned_expr,
+                        .expected = owned_expected,
+                        .actual = owned_actual,
+                    }) catch {
+                        allocator.free(owned_expr);
+                        allocator.free(owned_expected);
+                        allocator.free(owned_actual);
+                    };
+                }
+            }
+            continue;
+        };
+        defer allocator.free(actual);
+
+        // We got a result
+        if (expects_error) {
+            // Error was expected but we got a result — failure
             result.failed += 1;
             if (result.failures.items.len < 20) {
                 const owned_expr = try allocator.dupe(u8, expr);
                 const owned_expected = try allocator.dupe(u8, expected);
-                const owned_actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)});
+                const owned_actual = try allocator.dupe(u8, actual);
                 result.failures.append(allocator, .{
                     .expr = owned_expr,
                     .expected = owned_expected,
@@ -44,8 +78,7 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
                 };
             }
             continue;
-        };
-        defer allocator.free(actual);
+        }
 
         if (std.mem.eql(u8, actual, expected)) {
             result.passed += 1;

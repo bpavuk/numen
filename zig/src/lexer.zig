@@ -168,7 +168,8 @@ pub const Lexer = struct {
                         self.cursor += 1;
                         continue;
                     }
-                    if (c == '_') {
+                    // Thousands separators: _ always, , when followed by a digit (no space)
+                    if (c == '_' or (c == ',' and self.cursor + 1 < self.data.len and isDigit(self.data[self.cursor + 1]))) {
                         self.cursor += 1;
                         continue;
                     }

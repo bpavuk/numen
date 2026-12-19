@@ -179,16 +179,13 @@ pub const Parser = struct {
                     }
                     // Spaced % is modulo — fall through to normal operator handling
                 }
-                // Implicit multiplication: number/paren followed by (
+                // Implicit multiplication: expression followed by (
                 if (std.mem.eql(u8, op_str, "(") and min_prec <= 4) {
-                    // Check if LHS is a value that can be multiplied
-                    if (lhs.* == .number or lhs.* == .paren) {
-                        op_str = "*";
-                        op_def = findOperator("*").?;
-                        implicit = true;
-                    } else {
-                        break;
-                    }
+                    // Allow any expression type as LHS (number, paren, binary, unary, etc.)
+                    // Except when it's a function name (handled by isFunctionCall)
+                    op_str = "*";
+                    op_def = findOperator("*").?;
+                    implicit = true;
                 } else {
                     op_def = findOperator(op_str) orelse break;
                 }

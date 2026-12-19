@@ -345,6 +345,19 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
 
         const result = functions.callMath(name, arg_num);
 
+        // Domain error checks
+        if (std.mem.eql(u8, name, "sqrt") and arg_num.value < 0) return error.InvalidArgumentType;
+        if (std.mem.eql(u8, name, "asin") and (arg_num.value < -1 or arg_num.value > 1)) return error.InvalidArgumentType;
+        if (std.mem.eql(u8, name, "acos") and (arg_num.value < -1 or arg_num.value > 1)) return error.InvalidArgumentType;
+        if ((std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "log10") or std.mem.eql(u8, name, "ln") or
+            std.mem.eql(u8, name, "log2")) and arg_num.value <= 0) return error.InvalidArgumentType;
+        if (std.mem.eql(u8, name, "acosh") and arg_num.value < 1) return error.InvalidArgumentType;
+        if ((std.mem.eql(u8, name, "atanh")) and (arg_num.value <= -1 or arg_num.value >= 1)) return error.InvalidArgumentType;
+        if (std.mem.eql(u8, name, "cbrt") and false) {} // cbrt handles negatives
+        if (std.mem.eql(u8, name, "gamma") and arg_num.value <= 0 and arg_num.value == @trunc(arg_num.value)) {
+            return error.InvalidArgumentType;
+        }
+
         // Inverse trig functions return angle in radians
         const inverse_trig = [_][]const u8{ "asin", "acos", "atan" };
         var is_inverse = false;
@@ -512,7 +525,9 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     // gamma function
     if (std.mem.eql(u8, name, "gamma")) {
         if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
-        return .{ .number = Number.init(gamma(args_slice[0].number.value)) };
+        const x = args_slice[0].number.value;
+        if (x <= 0 and x == @trunc(x)) return error.InvalidArgumentType;
+        return .{ .number = Number.init(gamma(x)) };
     }
 
     // lgamma (log of gamma)
