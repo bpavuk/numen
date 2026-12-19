@@ -202,6 +202,23 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
 
         // Arithmetic with unit handling
         if (std.mem.eql(u8, op, "+") or std.mem.eql(u8, op, "-")) {
+            // Percentage semantics: 100 + 10% = 100 + 10 = 110
+            // 100 - 10% = 100 - 10 = 90
+            if (l.is_percentage and !r.is_percentage) {
+                const pct_value = l.value * r.value;
+                var result = r;
+                result.value = if (std.mem.eql(u8, op, "+")) r.value + pct_value else r.value - pct_value;
+                result.is_percentage = false;
+                return .{ .number = result };
+            }
+            if (!l.is_percentage and r.is_percentage) {
+                const pct_value = r.value * l.value;
+                var result = l;
+                result.value = if (std.mem.eql(u8, op, "+")) l.value + pct_value else l.value - pct_value;
+                result.is_percentage = false;
+                return .{ .number = result };
+            }
+
             // If both have units, check dimension compatibility
             if (l.unit != null and r.unit != null and unit_db != null) {
                 const l_dim = l.unit.?.dimension();
@@ -222,7 +239,11 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
         if (std.mem.eql(u8, op, "*")) return .{ .number = l.mul(r) };
         if (std.mem.eql(u8, op, "/")) return .{ .number = try l.div(r) };
         if (std.mem.eql(u8, op, "%")) return .{ .number = try l.mod(r) };
-        if (std.mem.eql(u8, op, "^")) return .{ .number = l.pow(r) };
+        if (std.mem.eql(u8, op, "^")) {
+            // Negative base with non-integer exponent is undefined
+            if (l.value < 0 and !r.isInteger()) return error.InvalidArgumentType;
+            return .{ .number = l.pow(r) };
+        }
         if (std.mem.eql(u8, op, "<<")) return .{ .number = try l.shiftLeft(r) };
         if (std.mem.eql(u8, op, ">>")) return .{ .number = try l.shiftRight(r) };
         if (std.mem.eql(u8, op, "&")) return .{ .number = l.bitAnd(r) };
@@ -349,13 +370,16 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         if (std.mem.eql(u8, name, "sqrt") and arg_num.value < 0) return error.InvalidArgumentType;
         if (std.mem.eql(u8, name, "asin") and (arg_num.value < -1 or arg_num.value > 1)) return error.InvalidArgumentType;
         if (std.mem.eql(u8, name, "acos") and (arg_num.value < -1 or arg_num.value > 1)) return error.InvalidArgumentType;
-        if ((std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "log10") or std.mem.eql(u8, name, "ln") or
-            std.mem.eql(u8, name, "log2")) and arg_num.value <= 0) return error.InvalidArgumentType;
+        // log(0) = -inf is valid, not an error
         if (std.mem.eql(u8, name, "acosh") and arg_num.value < 1) return error.InvalidArgumentType;
         if ((std.mem.eql(u8, name, "atanh")) and (arg_num.value <= -1 or arg_num.value >= 1)) return error.InvalidArgumentType;
         if (std.mem.eql(u8, name, "cbrt") and false) {} // cbrt handles negatives
         if (std.mem.eql(u8, name, "gamma") and arg_num.value <= 0 and arg_num.value == @trunc(arg_num.value)) {
             return error.InvalidArgumentType;
+        }
+        // Negative base with fractional exponent
+        if (std.mem.eql(u8, name, "pow") and arg_num.value < 0) {
+            // Handled in the multi-arg path
         }
 
         // Inverse trig functions return angle in radians

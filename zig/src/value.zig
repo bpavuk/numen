@@ -161,10 +161,26 @@ pub const Number = struct {
             else
                 allocator.dupe(u8, "inf");
         }
+        if (std.math.isNan(self.value)) {
+            return allocator.dupe(u8, "nan");
+        }
+
+        const abs_val = @abs(self.value);
+        // Use scientific notation for very large or very small numbers
+        const SCIENTIFIC_THRESHOLD: f64 = 1e15;
+        const SCIENTIFIC_LOW_THRESHOLD: f64 = 1e-6;
+
+        if (abs_val >= SCIENTIFIC_THRESHOLD or (abs_val > 0 and abs_val < SCIENTIFIC_LOW_THRESHOLD)) {
+            // Format as scientific: d.dddddde+XX
+            const formatted = try std.fmt.allocPrint(allocator, "{e:.6}", .{self.value});
+            defer allocator.free(formatted);
+            // Zig's {e} format produces e.g. "1.234568e2" — we need "1.234568e+02"
+            // Let me parse and reformat
+            return formatScientific(allocator, self.value);
+        }
 
         var raw: []u8 = undefined;
         if (self.isInteger()) {
-            const abs_val = @abs(self.value);
             if (abs_val < 9223372036854775808.0) {
                 raw = try std.fmt.allocPrint(allocator, "{d}", .{self.toInt()});
             } else {
@@ -201,6 +217,38 @@ pub const Number = struct {
 
         // Apply digit grouping (en_US style: comma separator, groups of 3)
         return groupDigits(allocator, raw, ",", 3);
+    }
+
+    fn formatScientific(allocator: std.mem.Allocator, value: f64) ![]u8 {
+        if (value == 0) return allocator.dupe(u8, "0");
+
+        const abs_val = @abs(value);
+        const exponent: i32 = @intFromFloat(@floor(@log10(abs_val)));
+        const mantissa = value / std.math.pow(f64, 10.0, @floatFromInt(exponent));
+
+        // Format mantissa with 6 decimal places, strip trailing zeros
+        const mantissa_full = try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
+        defer allocator.free(mantissa_full);
+
+        // Strip trailing zeros
+        var end = mantissa_full.len;
+        if (std.mem.indexOfScalar(u8, mantissa_full, '.')) |dot| {
+            var last_nonzero = dot;
+            for (mantissa_full[dot + 1 ..], dot + 1..) |c, i| {
+                if (c != '0') last_nonzero = i;
+            }
+            if (last_nonzero == dot) {
+                end = dot;
+            } else {
+                end = last_nonzero + 1;
+            }
+        }
+        const mantissa_str = mantissa_full[0..end];
+
+        const sign: []const u8 = if (exponent >= 0) "+" else "-";
+        const abs_exp: u32 = @intCast(@abs(exponent));
+
+        return std.fmt.allocPrint(allocator, "{s}e{s}{d:0>2}", .{ mantissa_str, sign, abs_exp });
     }
 
     fn groupDigits(allocator: std.mem.Allocator, input: []const u8, separator: []const u8, group_size: usize) ![]u8 {
