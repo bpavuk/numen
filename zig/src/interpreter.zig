@@ -230,17 +230,30 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                 return .{ .number = result };
             }
 
-            // If both have units, check dimension compatibility
+            // If both have units, reconcile: larger factor wins
             if (l.unit != null and r.unit != null and unit_db != null) {
+                const db = unit_db.?;
                 const l_dim = l.unit.?.dimension();
                 const r_dim = r.unit.?.dimension();
                 if (!l_dim.eql(r_dim)) return error.DimensionMismatch;
                 // Convert rhs to lhs's unit
                 if (l.unit.?.sole()) |l_sole| {
                     if (r.unit.?.sole()) |r_sole| {
-                        const converted = unit_db.?.convert(r.value, r_sole, l_sole) catch return error.DimensionMismatch;
-                        var result = l;
-                        result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                        // "Larger factor wins": convert the smaller to the larger
+                        const l_factor = db.factorOf(l_sole) catch l_sole.factor;
+                        const r_factor = db.factorOf(r_sole) catch r_sole.factor;
+                        var result: Number = undefined;
+                        if (l_factor >= r_factor) {
+                            // Keep lhs unit, convert rhs
+                            const converted = db.convert(r.value, r_sole, l_sole) catch return error.DimensionMismatch;
+                            result = l;
+                            result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                        } else {
+                            // Keep rhs unit, convert lhs
+                            const converted = db.convert(l.value, l_sole, r_sole) catch return error.DimensionMismatch;
+                            result = r;
+                            result.value = if (std.mem.eql(u8, op, "+")) converted + r.value else converted - r.value;
+                        }
                         return .{ .number = result };
                     }
                 }
@@ -250,18 +263,95 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
         if (std.mem.eql(u8, op, "*")) {
             var result = l.mul(r);
             result.is_percentage = false;
+
+            // Unit arithmetic
+            if (unit_db != null) {
+                const db = unit_db.?;
+                if (l.unit != null and r.unit != null) {
+                    // Both have units: convert rhs to lhs's unit if compatible, then combine
+                    const l_dim = l.unit.?.dimension();
+                    const r_dim = r.unit.?.dimension();
+                    var r_val = r.value;
+                    var r_unit = r.unit.?;
+                    if (l_dim.eql(r_dim)) {
+                        // Same dimension: convert rhs to lhs's unit
+                        if (l.unit.?.sole()) |l_sole| {
+                            if (r.unit.?.sole()) |r_sole| {
+                                r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                                // After conversion, rhs unit becomes lhs unit
+                                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                terms[0] = .{ .def = l_sole };
+                                r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                            }
+                        }
+                    }
+                    result.value = l.value * r_val;
+                    result.unit = try l.unit.?.mul(r_unit, db.allocator());
+                } else if (l.unit != null) {
+                    result.unit = l.unit;
+                } else if (r.unit != null) {
+                    result.unit = r.unit;
+                }
+            }
             return .{ .number = result };
         }
         if (std.mem.eql(u8, op, "/")) {
             var result = try l.div(r);
             result.is_percentage = false;
+
+            // Unit arithmetic
+            if (unit_db != null) {
+                const db = unit_db.?;
+                if (l.unit != null and r.unit != null) {
+                    // Both have units: convert rhs to lhs's unit if compatible, then combine
+                    const l_dim = l.unit.?.dimension();
+                    const r_dim = r.unit.?.dimension();
+                    var r_val = r.value;
+                    var r_unit = r.unit.?;
+                    if (l_dim.eql(r_dim)) {
+                        if (l.unit.?.sole()) |l_sole| {
+                            if (r.unit.?.sole()) |r_sole| {
+                                r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                terms[0] = .{ .def = l_sole };
+                                r_unit = unit_mod.CompoundUnit{ .terms = terms };
+                            }
+                        }
+                    }
+                    result.value = l.value / r_val;
+                    result.unit = try l.unit.?.div(r_unit, db.allocator());
+                } else if (l.unit != null) {
+                    result.unit = l.unit;
+                } else if (r.unit != null) {
+                    // Left is unitless, right has unit: result has right's unit with negated exponents
+                    var neg_terms = std.ArrayList(unit_mod.UnitTerm).empty;
+                    defer neg_terms.deinit(db.allocator());
+                    for (r.unit.?.terms) |term| {
+                        try neg_terms.append(db.allocator(), .{ .def = term.def, .exponent = -term.exponent });
+                    }
+                    const owned = try db.allocator().dupe(unit_mod.UnitTerm, neg_terms.items);
+                    result.unit = unit_mod.CompoundUnit{ .terms = owned };
+                }
+            }
             return .{ .number = result };
         }
         if (std.mem.eql(u8, op, "%")) return .{ .number = try l.mod(r) };
         if (std.mem.eql(u8, op, "^")) {
             // Negative base with non-integer exponent is undefined
             if (l.value < 0 and !r.isInteger()) return error.InvalidArgumentType;
-            return .{ .number = l.pow(r) };
+            var result = l.pow(r);
+
+            // Unit arithmetic: raise unit to integer power
+            if (unit_db != null and l.unit != null) {
+                const db = unit_db.?;
+                if (r.isInteger()) {
+                    const power: i8 = @intFromFloat(r.value);
+                    result.unit = try l.unit.?.pow(power, db.allocator());
+                } else {
+                    return error.InvalidArgumentType; // Cannot raise unit to non-integer power
+                }
+            }
+            return .{ .number = result };
         }
         if (std.mem.eql(u8, op, "<<")) return .{ .number = try l.shiftLeft(r) };
         if (std.mem.eql(u8, op, ">>")) return .{ .number = try l.shiftRight(r) };

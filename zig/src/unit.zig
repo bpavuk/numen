@@ -243,6 +243,79 @@ pub const CompoundUnit = struct {
         return self.terms[0].def;
     }
 
+    /// Multiply two compound units: add exponents of matching units.
+    /// Returns null if the result is dimensionless (all exponents cancel).
+    pub fn mul(self: CompoundUnit, other: CompoundUnit, allocator: std.mem.Allocator) !?CompoundUnit {
+        return self.combine(other, 1, allocator);
+    }
+
+    /// Divide two compound units: subtract exponents of matching units.
+    /// Returns null if the result is dimensionless (all exponents cancel).
+    pub fn div(self: CompoundUnit, other: CompoundUnit, allocator: std.mem.Allocator) !?CompoundUnit {
+        return self.combine(other, -1, allocator);
+    }
+
+    fn combine(self: CompoundUnit, other: CompoundUnit, other_sign: i8, allocator: std.mem.Allocator) !?CompoundUnit {
+        // Build a map of unit id → (def, net exponent)
+        var map = std.StringHashMap(struct { def: UnitDef, exp: i8 }).init(allocator);
+        defer map.deinit();
+
+        // Add self's terms
+        for (self.terms) |term| {
+            const entry = try map.getOrPut(term.def.id);
+            if (!entry.found_existing) {
+                entry.value_ptr.* = .{ .def = term.def, .exp = 0 };
+            }
+            entry.value_ptr.exp += term.exponent;
+        }
+
+        // Add other's terms (with sign)
+        for (other.terms) |term| {
+            const entry = try map.getOrPut(term.def.id);
+            if (!entry.found_existing) {
+                entry.value_ptr.* = .{ .def = term.def, .exp = 0 };
+            }
+            entry.value_ptr.exp += other_sign * term.exponent;
+        }
+
+        // Collect non-zero terms
+        var terms = std.ArrayList(UnitTerm).empty;
+        defer terms.deinit(allocator);
+
+        var it = map.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.exp != 0) {
+                try terms.append(allocator, .{ .def = entry.value_ptr.def, .exponent = entry.value_ptr.exp });
+            }
+        }
+
+        if (terms.items.len == 0) return null; // dimensionless
+
+        const owned = try allocator.dupe(UnitTerm, terms.items);
+        return CompoundUnit{ .terms = owned };
+    }
+
+    /// Raise this compound unit to an integer power.
+    /// Returns null if the result is dimensionless (power 0).
+    pub fn pow(self: CompoundUnit, power: i8, allocator: std.mem.Allocator) !?CompoundUnit {
+        if (power == 0) return null;
+
+        var terms = std.ArrayList(UnitTerm).empty;
+        defer terms.deinit(allocator);
+
+        for (self.terms) |term| {
+            const new_exp = term.exponent * power;
+            if (new_exp != 0) {
+                try terms.append(allocator, .{ .def = term.def, .exponent = new_exp });
+            }
+        }
+
+        if (terms.items.len == 0) return null;
+
+        const owned = try allocator.dupe(UnitTerm, terms.items);
+        return CompoundUnit{ .terms = owned };
+    }
+
     pub fn leadingCurrency(self: CompoundUnit) ?UnitDef {
         var currency: ?UnitDef = null;
         for (self.terms) |term| {
