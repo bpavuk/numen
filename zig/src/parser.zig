@@ -1,0 +1,322 @@
+const std = @import("std");
+const lexer_mod = @import("lexer.zig");
+const ast_mod = @import("ast.zig");
+const value = @import("value.zig");
+const unit_mod = @import("unit.zig");
+
+const Token = lexer_mod.Token;
+const TokenType = lexer_mod.TokenType;
+const Expr = ast_mod.Expr;
+
+pub const ParseError = error{
+    UnexpectedToken,
+    UnexpectedEndOfInput,
+    InvalidExpression,
+    OutOfMemory,
+};
+
+const OperatorDef = struct {
+    id: []const u8,
+    precedence: i32,
+    right_associative: bool = false,
+};
+
+const operators = [_]OperatorDef{
+    .{ .id = "||", .precedence = -1 },
+    .{ .id = "&&", .precedence = 0 },
+    .{ .id = "==", .precedence = 1 },
+    .{ .id = "!=", .precedence = 1 },
+    .{ .id = ">", .precedence = 1 },
+    .{ .id = ">=", .precedence = 1 },
+    .{ .id = "<", .precedence = 1 },
+    .{ .id = "<=", .precedence = 1 },
+    .{ .id = ">>", .precedence = 2 },
+    .{ .id = "<<", .precedence = 2 },
+    .{ .id = "|", .precedence = 2 },
+    .{ .id = "&", .precedence = 2 },
+    .{ .id = "+", .precedence = 3 },
+    .{ .id = "-", .precedence = 3 },
+    .{ .id = "*", .precedence = 4 },
+    .{ .id = "/", .precedence = 4 },
+    .{ .id = "%", .precedence = 4 },
+    .{ .id = "^", .precedence = 5, .right_associative = true },
+};
+
+fn findOperator(op: []const u8) ?OperatorDef {
+    for (operators) |def| {
+        if (std.mem.eql(u8, def.id, op)) return def;
+    }
+    return null;
+}
+
+pub const Parser = struct {
+    arena: std.heap.ArenaAllocator,
+    lexer: lexer_mod.Lexer,
+    unit_db: ?*unit_mod.UnitDatabase = null,
+    current: ?Token = null,
+    has_current: bool = false,
+
+    pub fn init(backing_allocator: std.mem.Allocator, input: []const u8) Parser {
+        var parser = Parser{
+            .arena = std.heap.ArenaAllocator.init(backing_allocator),
+            .lexer = undefined,
+        };
+        parser.lexer = lexer_mod.Lexer.init(parser.arena.allocator(), input);
+        return parser;
+    }
+
+    pub fn initWithUnits(backing_allocator: std.mem.Allocator, input: []const u8, unit_db: *unit_mod.UnitDatabase) Parser {
+        var parser = Parser{
+            .arena = std.heap.ArenaAllocator.init(backing_allocator),
+            .lexer = undefined,
+            .unit_db = unit_db,
+        };
+        parser.lexer = lexer_mod.Lexer.init(parser.arena.allocator(), input);
+        return parser;
+    }
+
+    pub fn deinit(self: *Parser) void {
+        self.arena.deinit();
+    }
+
+    pub fn parse(self: *Parser) ParseError!*Expr {
+        return self.parseExpression(-1);
+    }
+
+    fn allocator(self: *Parser) std.mem.Allocator {
+        return self.arena.allocator();
+    }
+
+    fn advance(self: *Parser) ParseError!void {
+        self.current = try self.lexer.next();
+        self.has_current = self.current != null;
+    }
+
+    fn peek(self: *Parser) ParseError!?Token {
+        if (!self.has_current) {
+            self.current = try self.lexer.next();
+            self.has_current = self.current != null;
+        }
+        return self.current;
+    }
+
+    fn parseExpression(self: *Parser, min_prec: i32) ParseError!*Expr {
+        var lhs = try self.parseUnary();
+
+        while (true) {
+            const tok = try self.peek() orelse break;
+            if (tok.type != .operator) break;
+
+            const op_str = tok.data.operator;
+            const op_def = findOperator(op_str) orelse break;
+            if (op_def.precedence < min_prec) break;
+
+            try self.advance();
+
+            const next_min = if (op_def.right_associative) op_def.precedence else op_def.precedence + 1;
+            const rhs = try self.parseExpression(next_min);
+
+            const binary = try self.allocator().create(Expr.Binary);
+            binary.* = .{ .op = op_str, .lhs = lhs, .rhs = rhs };
+            const node = try self.allocator().create(Expr);
+            node.* = .{ .binary = binary.* };
+            lhs = node;
+        }
+
+        // Check for "to" conversion (e.g. "10 m to ft")
+        if (min_prec <= -1) {
+            lhs = try self.parseConversion(lhs);
+        }
+
+        return lhs;
+    }
+
+    fn parseConversion(self: *Parser, lhs: *Expr) ParseError!*Expr {
+        const tok = try self.peek() orelse return lhs;
+        if (tok.type != .string) return lhs;
+        if (!std.mem.eql(u8, tok.data.string, "to")) return lhs;
+
+        try self.advance();
+
+        // Parse the target unit (a string token)
+        const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+        if (target_tok.type != .string) return error.UnexpectedToken;
+        const target_unit = target_tok.data.string;
+        try self.advance();
+
+        const conv = try self.allocator().create(Expr.ConversionExpr);
+        conv.* = .{ .expr = lhs, .target_unit = target_unit };
+        const node = try self.allocator().create(Expr);
+        node.* = .{ .conversion = conv.* };
+        return node;
+    }
+
+    fn parseUnary(self: *Parser) ParseError!*Expr {
+        const tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+
+        if (tok.type == .operator) {
+            const op_str = tok.data.operator;
+            if (std.mem.eql(u8, op_str, "-")) {
+                try self.advance();
+                const operand = try self.parseUnary();
+                const unary = try self.allocator().create(Expr.Unary);
+                unary.* = .{ .op = "-", .operand = operand };
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .unary = unary.* };
+                return node;
+            }
+            if (std.mem.eql(u8, op_str, "+")) {
+                try self.advance();
+                return self.parseUnary();
+            }
+            if (std.mem.eql(u8, op_str, "!")) {
+                try self.advance();
+                const operand = try self.parseUnary();
+                const unary = try self.allocator().create(Expr.Unary);
+                unary.* = .{ .op = "!", .operand = operand };
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .unary = unary.* };
+                return node;
+            }
+        }
+
+        return self.parsePrimary();
+    }
+
+    fn parsePrimary(self: *Parser) ParseError!*Expr {
+        const tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+
+        switch (tok.type) {
+            .number => {
+                try self.advance();
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .number = tok.data.number.n };
+
+                // Check if followed by a unit string (e.g. "5 km")
+                if (self.unit_db != null) {
+                    if (try self.peek()) |next_tok| {
+                        if (next_tok.type == .string) {
+                            const unit_name = next_tok.data.string;
+                            if (try self.unit_db.?.findUnit(unit_name)) |_| {
+                                try self.advance();
+                                const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                                unit_expr.* = .{ .expr = node, .unit_name = unit_name };
+                                const unit_node = try self.allocator().create(Expr);
+                                unit_node.* = .{ .unit = unit_expr.* };
+                                return unit_node;
+                            }
+                        }
+                    }
+                }
+
+                return node;
+            },
+            .string => {
+                const s = tok.data.string;
+                if (std.mem.eql(u8, s, "true")) {
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .boolean = true };
+                    return node;
+                }
+                if (std.mem.eql(u8, s, "false")) {
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .boolean = false };
+                    return node;
+                }
+                if (self.isFunctionCall()) {
+                    return self.parseFunctionCall();
+                }
+                try self.advance();
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .string = s };
+                return node;
+            },
+            .string_literal => {
+                try self.advance();
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .string = tok.data.string_literal };
+                return node;
+            },
+            .operator => {
+                const op_str = tok.data.operator;
+                if (std.mem.eql(u8, op_str, "(")) {
+                    try self.advance();
+                    const inner = try self.parseExpression(-1);
+                    const close_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+                    if (close_tok.type != .operator or !std.mem.eql(u8, close_tok.data.operator, ")")) {
+                        return error.UnexpectedToken;
+                    }
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .paren = inner };
+                    return node;
+                }
+                return error.UnexpectedToken;
+            },
+        }
+    }
+
+    fn isFunctionCall(self: *Parser) bool {
+        const old_cursor = self.lexer.cursor;
+        const old_has = self.has_current;
+        const old_current = self.current;
+        defer {
+            self.lexer.cursor = old_cursor;
+            self.has_current = old_has;
+            self.current = old_current;
+        }
+
+        if (self.current == null or self.current.?.type != .string) return false;
+
+        const next_tok = self.lexer.next() catch return false;
+        if (next_tok == null) return false;
+        if (next_tok.?.type != .operator) return false;
+        return std.mem.eql(u8, next_tok.?.data.operator, "(");
+    }
+
+    fn parseFunctionCall(self: *Parser) ParseError!*Expr {
+        const name_tok = (try self.peek()).?;
+        const name = name_tok.data.string;
+        try self.advance();
+
+        const open_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+        if (open_tok.type != .operator or !std.mem.eql(u8, open_tok.data.operator, "(")) {
+            return error.UnexpectedToken;
+        }
+        try self.advance();
+
+        var args: std.ArrayList(*Expr) = .empty;
+        defer args.deinit(self.allocator());
+
+        while (true) {
+            const tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+            if (tok.type == .operator and std.mem.eql(u8, tok.data.operator, ")")) {
+                try self.advance();
+                break;
+            }
+
+            const arg = try self.parseExpression(-1);
+            try args.append(self.allocator(), arg);
+
+            const sep_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
+            if (sep_tok.type == .operator and std.mem.eql(u8, sep_tok.data.operator, ",")) {
+                try self.advance();
+                continue;
+            }
+            if (sep_tok.type == .operator and std.mem.eql(u8, sep_tok.data.operator, ")")) {
+                try self.advance();
+                break;
+            }
+            return error.UnexpectedToken;
+        }
+
+        const args_slice = try self.allocator().dupe(*Expr, args.items);
+        const call = try self.allocator().create(Expr.FunctionCall);
+        call.* = .{ .name = name, .args = args_slice };
+        const node = try self.allocator().create(Expr);
+        node.* = .{ .function_call = call.* };
+        return node;
+    }
+};

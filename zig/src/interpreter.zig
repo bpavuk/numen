@@ -1,0 +1,248 @@
+const std = @import("std");
+const value = @import("value.zig");
+const ast = @import("ast.zig");
+const functions = @import("functions.zig");
+const unit_mod = @import("unit.zig");
+
+const Value = value.Value;
+const Number = value.Number;
+const Expr = ast.Expr;
+
+pub const EvalError = error{
+    DivisionByZero,
+    ModuloByZero,
+    ShiftOutOfRange,
+    TypeMismatch,
+    UnknownFunction,
+    InvalidArgumentCount,
+    InvalidArgumentType,
+    UnknownUnit,
+    DimensionMismatch,
+    NoCurrencyProvider,
+    OutOfMemory,
+};
+
+pub fn eval(allocator: std.mem.Allocator, expr: *const Expr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    return switch (expr.*) {
+        .number => |n| .{ .number = n },
+        .string => |s| .{ .string = s },
+        .boolean => |b| .{ .boolean = b },
+        .paren => |inner| eval(allocator, inner, unit_db),
+        .unary => |u| evalUnary(allocator, u, unit_db),
+        .binary => |b| evalBinary(allocator, b, unit_db),
+        .function_call => |fc| evalFunctionCall(allocator, fc, unit_db),
+        .unit => |u| evalUnit(allocator, u, unit_db),
+        .conversion => |c| evalConversion(allocator, c, unit_db),
+    };
+}
+
+fn evalUnary(allocator: std.mem.Allocator, u: Expr.Unary, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const operand = try eval(allocator, u.operand, unit_db);
+
+    if (std.mem.eql(u8, u.op, "-")) {
+        return switch (operand) {
+            .number => |n| .{ .number = n.neg() },
+            else => error.TypeMismatch,
+        };
+    }
+    if (std.mem.eql(u8, u.op, "!")) {
+        return switch (operand) {
+            .boolean => |b| .{ .boolean = !b },
+            else => error.TypeMismatch,
+        };
+    }
+    return error.TypeMismatch;
+}
+
+fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const lhs = try eval(allocator, b.lhs, unit_db);
+    const rhs = try eval(allocator, b.rhs, unit_db);
+    const op = b.op;
+
+    // Logical operators
+    if (std.mem.eql(u8, op, "&&")) {
+        if (lhs != .boolean or rhs != .boolean) return error.TypeMismatch;
+        return .{ .boolean = lhs.boolean and rhs.boolean };
+    }
+    if (std.mem.eql(u8, op, "||")) {
+        if (lhs != .boolean or rhs != .boolean) return error.TypeMismatch;
+        return .{ .boolean = lhs.boolean or rhs.boolean };
+    }
+
+    // Comparison operators
+    if (std.mem.eql(u8, op, "==")) {
+        if (lhs == .number and rhs == .number) return .{ .boolean = lhs.number.eql(rhs.number) };
+        if (lhs == .boolean and rhs == .boolean) return .{ .boolean = lhs.boolean == rhs.boolean };
+        if (lhs == .string and rhs == .string) return .{ .boolean = std.mem.eql(u8, lhs.string, rhs.string) };
+        return .{ .boolean = false };
+    }
+    if (std.mem.eql(u8, op, "!=")) {
+        if (lhs == .number and rhs == .number) return .{ .boolean = !lhs.number.eql(rhs.number) };
+        if (lhs == .boolean and rhs == .boolean) return .{ .boolean = lhs.boolean != rhs.boolean };
+        if (lhs == .string and rhs == .string) return .{ .boolean = !std.mem.eql(u8, lhs.string, rhs.string) };
+        return .{ .boolean = true };
+    }
+
+    // Numeric operations
+    if (lhs == .number and rhs == .number) {
+        const l = lhs.number;
+        const r = rhs.number;
+        if (std.mem.eql(u8, op, "<")) return .{ .boolean = l.lessThan(r) };
+        if (std.mem.eql(u8, op, "<=")) return .{ .boolean = l.lessOrEqual(r) };
+        if (std.mem.eql(u8, op, ">")) return .{ .boolean = l.greaterThan(r) };
+        if (std.mem.eql(u8, op, ">=")) return .{ .boolean = l.greaterOrEqual(r) };
+
+        // Arithmetic with unit handling
+        if (std.mem.eql(u8, op, "+") or std.mem.eql(u8, op, "-")) {
+            // If both have units, check dimension compatibility
+            if (l.unit != null and r.unit != null and unit_db != null) {
+                const l_dim = l.unit.?.dimension();
+                const r_dim = r.unit.?.dimension();
+                if (!l_dim.eql(r_dim)) return error.DimensionMismatch;
+                // Convert rhs to lhs's unit
+                if (l.unit.?.sole()) |l_sole| {
+                    if (r.unit.?.sole()) |r_sole| {
+                        const converted = unit_db.?.convert(r.value, r_sole, l_sole) catch return error.DimensionMismatch;
+                        var result = l;
+                        result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                        return .{ .number = result };
+                    }
+                }
+            }
+            return .{ .number = if (std.mem.eql(u8, op, "+")) l.add(r) else l.sub(r) };
+        }
+        if (std.mem.eql(u8, op, "*")) return .{ .number = l.mul(r) };
+        if (std.mem.eql(u8, op, "/")) return .{ .number = try l.div(r) };
+        if (std.mem.eql(u8, op, "%")) return .{ .number = try l.mod(r) };
+        if (std.mem.eql(u8, op, "^")) return .{ .number = l.pow(r) };
+        if (std.mem.eql(u8, op, "<<")) return .{ .number = try l.shiftLeft(r) };
+        if (std.mem.eql(u8, op, ">>")) return .{ .number = try l.shiftRight(r) };
+        if (std.mem.eql(u8, op, "&")) return .{ .number = l.bitAnd(r) };
+        if (std.mem.eql(u8, op, "|")) return .{ .number = l.bitOr(r) };
+    }
+
+    return error.TypeMismatch;
+}
+
+fn evalUnit(allocator: std.mem.Allocator, u: Expr.UnitExpr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const db = unit_db orelse return error.UnknownUnit;
+
+    const base = try eval(allocator, u.expr, unit_db);
+    if (base != .number) return error.TypeMismatch;
+
+    const unit_def = try db.findUnit(u.unit_name) orelse return error.UnknownUnit;
+
+    // Create a compound unit with a single term
+    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+    terms[0] = .{ .def = unit_def };
+    const compound = unit_mod.CompoundUnit{ .terms = terms };
+
+    var result = base.number;
+    result.unit = compound;
+    result.raw_unit = u.unit_name;
+    return .{ .number = result };
+}
+
+fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const db = unit_db orelse return error.UnknownUnit;
+
+    const base = try eval(allocator, c.expr, unit_db);
+    if (base != .number) return error.TypeMismatch;
+    if (base.number.unit == null) return error.TypeMismatch;
+
+    const target_def = try db.findUnit(c.target_unit) orelse return error.UnknownUnit;
+
+    // Get the source unit (must be a sole unit for now)
+    const source_compound = base.number.unit.?;
+    const source_def = source_compound.sole() orelse return error.DimensionMismatch;
+
+    const converted = db.convert(base.number.value, source_def, target_def) catch return error.DimensionMismatch;
+
+    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+    terms[0] = .{ .def = target_def };
+    const target_compound = unit_mod.CompoundUnit{ .terms = terms };
+
+    var result = base.number;
+    result.value = converted;
+    result.unit = target_compound;
+    result.raw_unit = c.target_unit;
+    return .{ .number = result };
+}
+
+fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    // Evaluate arguments
+    var args: std.ArrayList(Value) = .empty;
+    defer args.deinit(allocator);
+    for (fc.args) |arg_expr| {
+        const v = try eval(allocator, arg_expr, unit_db);
+        try args.append(allocator, v);
+    }
+
+    const name = fc.name;
+    const args_slice = args.items;
+
+    // Math functions that take numbers
+    if (functions.isMathFunction(name)) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        const result = functions.callMath(name, args_slice[0].number);
+        return .{ .number = result };
+    }
+
+    // Multi-arg math functions
+    if (std.mem.eql(u8, name, "atan2") or std.mem.eql(u8, name, "pow")) {
+        if (args_slice.len != 2) return error.InvalidArgumentCount;
+        if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
+        if (std.mem.eql(u8, name, "atan2")) {
+            return .{ .number = Number.init(std.math.atan2(args_slice[0].number.value, args_slice[1].number.value)) };
+        }
+        return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
+    }
+
+    // min/max with variable args
+    if (std.mem.eql(u8, name, "min") or std.mem.eql(u8, name, "max")) {
+        if (args_slice.len == 0) return error.InvalidArgumentCount;
+        var result = args_slice[0];
+        if (result != .number) return error.InvalidArgumentType;
+        for (args_slice[1..]) |arg| {
+            if (arg != .number) return error.InvalidArgumentType;
+            if (std.mem.eql(u8, name, "min")) {
+                if (arg.number.lessThan(result.number)) result = arg;
+            } else {
+                if (arg.number.greaterThan(result.number)) result = arg;
+            }
+        }
+        return result;
+    }
+
+    // abs
+    if (std.mem.eql(u8, name, "abs")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        return .{ .number = Number.init(@abs(args_slice[0].number.value)) };
+    }
+
+    // round, floor, ceil, trunc
+    if (std.mem.eql(u8, name, "round") or std.mem.eql(u8, name, "floor") or std.mem.eql(u8, name, "ceil") or
+        std.mem.eql(u8, name, "trunc"))
+    {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        const v = args_slice[0].number.value;
+        const result = if (std.mem.eql(u8, name, "round"))
+            @round(v)
+        else if (std.mem.eql(u8, name, "floor"))
+            @floor(v)
+        else if (std.mem.eql(u8, name, "ceil"))
+            @ceil(v)
+        else
+            @trunc(v);
+        return .{ .number = Number.init(result) };
+    }
+
+    // sqrt
+    if (std.mem.eql(u8, name, "sqrt")) {
+        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
+        if (args_slice[0].number.value < 0) return error.InvalidArgumentType;
+        return .{ .number = Number.init(@sqrt(args_slice[0].number.value)) };
+    }
+
+    return error.UnknownFunction;
+}
