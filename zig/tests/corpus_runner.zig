@@ -33,7 +33,7 @@ pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusR
             expected = std.mem.trim(u8, expected["!error".len..], " ");
         }
 
-        const actual = numen.evaluate(allocator, expr, .{}) catch |err| {
+        const actual = numen.evaluate(allocator, expr, .{ .now = 1768694400 }) catch |err| {
             // We got an error
             if (expects_error) {
                 // Error was expected — this is a pass

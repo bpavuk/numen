@@ -33,12 +33,12 @@ pub const EvalError = interpreter.EvalError || parser.ParseError || std.mem.Allo
 
 /// Evaluate an expression and return the result as a string.
 pub fn evaluate(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOptions) EvalError![]u8 {
-    _ = opts;
     var db = UnitDatabase.init(allocator);
     defer db.deinit();
 
     var p: parser.Parser = undefined;
     p.initWithUnits(allocator, expr, &db);
+    if (opts.now) |n| p.setNow(n);
     defer p.deinit();
 
     const root = try p.parse();
@@ -48,12 +48,12 @@ pub fn evaluate(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOption
 
 /// Evaluate an expression and return the structured result.
 pub fn compute(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOptions) EvalError!Value {
-    _ = opts;
     var db = UnitDatabase.init(allocator);
     defer db.deinit();
 
     var p: parser.Parser = undefined;
     p.initWithUnits(allocator, expr, &db);
+    if (opts.now) |n| p.setNow(n);
     defer p.deinit();
 
     const root = try p.parse();

@@ -259,6 +259,39 @@ pub const DateTime = struct {
         });
     }
 
+    /// Display format: YYYY-MM-DD HH:MM:SS (TimezoneName)
+    pub fn toDisplayString(self: DateTime, allocator: std.mem.Allocator) ![]u8 {
+        const epoch_seconds = self.timestamp;
+        const days = @divFloor(epoch_seconds, 86400);
+        const secs_of_day = epoch_seconds - days * 86400;
+
+        const civil = daysToCivil(days);
+        const hour: u8 = @intCast(@divTrunc(secs_of_day, 3600));
+        const minute: u8 = @intCast(@divTrunc(@rem(secs_of_day, 3600), 60));
+        const second: u8 = @intCast(@rem(secs_of_day, 60));
+
+        var tz_name: []const u8 = "Etc/UTC";
+        if (self.utc_offset_seconds) |offset| {
+            if (offset == 0) {
+                tz_name = "Etc/UTC";
+            } else {
+                const sign: u8 = if (offset < 0) '-' else '+';
+                const abs_offset = @abs(offset);
+                const oh = @divTrunc(abs_offset, 3600);
+                const om = @divTrunc(abs_offset % 3600, 60);
+                if (om == 0) {
+                    tz_name = try std.fmt.allocPrint(allocator, "Etc/UTC{c}{d}", .{ sign, oh });
+                } else {
+                    tz_name = try std.fmt.allocPrint(allocator, "Etc/UTC{c}{d}:{d:0>2}", .{ sign, oh, om });
+                }
+            }
+        }
+
+        return std.fmt.allocPrint(allocator, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} ({s})", .{
+            @as(u32, @intCast(civil.year)), civil.month, civil.day, hour, minute, second, tz_name,
+        });
+    }
+
     /// Parse an ISO 8601 / RFC 3339 date-time string.
     pub fn parse(allocator: std.mem.Allocator, str: []const u8) !DateTime {
         _ = allocator;
@@ -337,14 +370,14 @@ pub const DateTime = struct {
     }
 };
 
-const CivilDate = struct {
+pub const CivilDate = struct {
     year: i32,
     month: u8,
     day: u8,
 };
 
 /// Days from civil date (Howard Hinnant's algorithm).
-fn civilToDays(year: i32, month: u8, day: u8) i64 {
+pub fn civilToDays(year: i32, month: u8, day: u8) i64 {
     var y: i64 = year;
     const m: i64 = month;
     const d: i64 = day;
@@ -359,7 +392,7 @@ fn civilToDays(year: i32, month: u8, day: u8) i64 {
 }
 
 /// Civil date from days since epoch (Howard Hinnant's algorithm).
-fn daysToCivil(days: i64) CivilDate {
+pub fn daysToCivil(days: i64) CivilDate {
     const z = days + 719468;
     const era = @divFloor(z, 146097);
     const doe = z - era * 146097; // [0, 146096]

@@ -60,6 +60,7 @@ pub const Parser = struct {
     unit_db: ?*unit_mod.UnitDatabase = null,
     current: ?Token = null,
     has_current: bool = false,
+    now: i64 = 0,
 
     pub fn init(self: *Parser, backing_allocator: std.mem.Allocator, input: []const u8) void {
         self.arena = std.heap.ArenaAllocator.init(backing_allocator);
@@ -81,26 +82,12 @@ pub const Parser = struct {
         self.arena.deinit();
     }
 
-    pub fn parse(self: *Parser) ParseError!*Expr {
-        // Try to parse the entire input as a datetime literal first
-        const input = self.lexer.data;
-        if (try self.tryParseDateTime(input)) |dt| {
-            const node = try self.allocator().create(Expr);
-            node.* = .{ .datetime = dt };
-            return node;
-        }
-        return self.parseExpression(-1);
+    pub fn setNow(self: *Parser, timestamp: i64) void {
+        self.now = timestamp;
     }
 
-    fn tryParseDateTime(self: *Parser, input: []const u8) ParseError!?datetime_mod.DateTime {
-        // Quick check: does it look like an ISO date? YYYY-MM-DD...
-        if (input.len < 10) return null;
-        if (input[4] != '-' or input[7] != '-') return null;
-        if (!std.ascii.isDigit(input[0]) or !std.ascii.isDigit(input[1]) or
-            !std.ascii.isDigit(input[2]) or !std.ascii.isDigit(input[3])) return null;
-
-        const dt = datetime_mod.DateTime.parse(self.arena.allocator(), input) catch return null;
-        return dt;
+    pub fn parse(self: *Parser) ParseError!*Expr {
+        return self.parseExpression(-1);
     }
 
     fn allocator(self: *Parser) std.mem.Allocator {
@@ -118,6 +105,459 @@ pub const Parser = struct {
             self.has_current = self.current != null;
         }
         return self.current;
+    }
+
+    /// Look ahead n tokens without consuming. peak(0) = current token.
+    fn peak(self: *Parser, n: usize) ParseError!?Token {
+        const saved_cursor = self.lexer.cursor;
+        const saved_current = self.current;
+        const saved_has = self.has_current;
+        defer {
+            self.lexer.cursor = saved_cursor;
+            self.current = saved_current;
+            self.has_current = saved_has;
+        }
+
+        // Ensure we have a current token
+        if (!self.has_current) {
+            self.current = try self.lexer.next();
+            self.has_current = self.current != null;
+        }
+
+        if (n == 0) return self.current;
+
+        // Lex n more tokens
+        var result: ?Token = self.current;
+        for (0..n) |_| {
+            result = try self.lexer.next();
+            if (result == null) return null;
+        }
+        return result;
+    }
+
+    // ============ Datetime Parsing ============
+
+    const ParsedTime = struct {
+        hours: ?u8 = null,
+        minutes: ?u8 = null,
+        seconds: ?u8 = null,
+    };
+
+    const DateTimeLiteral = struct {
+        year: ?i32 = null,
+        month: ?u8 = null,
+        day: ?u8 = null,
+        time: ?ParsedTime = null,
+    };
+
+    fn clockComponent(v: f64, max: u8) ?u8 {
+        if (v < 0 or v > @as(f64, @floatFromInt(max))) return null;
+        const truncated = @trunc(v);
+        if (truncated != v) return null;
+        return @intFromFloat(truncated);
+    }
+
+    fn asYear(v: f64) ?i32 {
+        if (v < 0 or v > 2100) return null;
+        const truncated = @trunc(v);
+        if (truncated != v) return null;
+        return @intFromFloat(truncated);
+    }
+
+    fn isMonthName(s: []const u8) ?u8 {
+        const months = [_][]const u8{
+            "jan", "january", "feb", "february", "mar", "march", "apr", "april",
+            "may", "jun", "june", "jul", "july", "aug", "august", "sep", "september",
+            "oct", "october", "nov", "november", "dec", "december",
+        };
+        const month_nums = [_]u8{ 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12 };
+        for (months, month_nums) |name, num| {
+            if (std.ascii.eqlIgnoreCase(s, name)) return num;
+        }
+        return null;
+    }
+
+    fn isMeridiem(s: []const u8) ?bool {
+        if (std.ascii.eqlIgnoreCase(s, "am")) return false;
+        if (std.ascii.eqlIgnoreCase(s, "pm")) return true;
+        return null;
+    }
+
+    fn isOrdinalSuffix(s: []const u8) bool {
+        return std.mem.eql(u8, s, "st") or std.mem.eql(u8, s, "nd") or
+            std.mem.eql(u8, s, "rd") or std.mem.eql(u8, s, "th");
+    }
+
+    /// Parse YYYY/MM/DD or MM/DD/YYYY or DD/MM/YYYY with / or - separators.
+    /// Requires adjacent tokens (no spaces). Consumes tokens only on success.
+    fn parseNumericDate(self: *Parser) ParseError!?DateTimeLiteral {
+        const n1 = try self.peak(0) orelse return null;
+        if (n1.type != .number) return null;
+
+        const s1 = try self.peak(1) orelse return null;
+        if (s1.type != .operator) return null;
+        if (!std.mem.eql(u8, s1.data.operator, "/") and !std.mem.eql(u8, s1.data.operator, "-")) return null;
+        if (!n1.isAdjacent(s1)) return null;
+
+        const n2 = try self.peak(2) orelse return null;
+        if (n2.type != .number) return null;
+        if (!s1.isAdjacent(n2)) return null;
+
+        const s2 = try self.peak(3) orelse return null;
+        if (s2.type != .operator) return null;
+        if (!std.mem.eql(u8, s2.data.operator, "/") and !std.mem.eql(u8, s2.data.operator, "-")) return null;
+        if (!n2.isAdjacent(s2)) return null;
+
+        const n3 = try self.peak(4) orelse return null;
+        if (n3.type != .number) return null;
+        if (!s2.isAdjacent(n3)) return null;
+
+        const v1 = n1.data.number.n.value;
+        const v2 = n2.data.number.n.value;
+        const v3 = n3.data.number.n.value;
+
+        // Reject negative or non-integer values
+        if (v1 < 0 or v2 < 0 or v3 < 0) return null;
+        if (@trunc(v1) != v1 or @trunc(v2) != v2 or @trunc(v3) != v3) return null;
+
+        // Avoid conflict with arithmetic like 2024-1-18
+        if (v1 <= 9 and n1.raw[0] != '0') return null;
+        if (v2 <= 9 and n2.raw[0] != '0') return null;
+        if (v3 <= 9 and n3.raw[0] != '0') return null;
+
+        const isMonth = struct {
+            fn f(n: f64) bool {
+                return n >= 1 and n <= 12;
+            }
+        }.f;
+        const isDay = struct {
+            fn f(n: f64) bool {
+                return n >= 1 and n <= 31;
+            }
+        }.f;
+        const isYear = struct {
+            fn f(n: f64) bool {
+                return n >= 0 and n <= 2100;
+            }
+        }.f;
+
+        var result: DateTimeLiteral = .{};
+
+        // YYYY/MM/DD
+        if (isYear(v1) and isMonth(v2) and isDay(v3)) {
+            result.year = @intFromFloat(v1);
+            result.month = @intFromFloat(v2);
+            result.day = @intFromFloat(v3);
+        } else if (isDay(v1) and isMonth(v2) and isYear(v3)) {
+            // DD/MM/YYYY
+            result.day = @intFromFloat(v1);
+            result.month = @intFromFloat(v2);
+            result.year = @intFromFloat(v3);
+        } else if (isMonth(v1) and isDay(v2) and isYear(v3)) {
+            // MM/DD/YYYY
+            result.month = @intFromFloat(v1);
+            result.day = @intFromFloat(v2);
+            result.year = @intFromFloat(v3);
+        } else {
+            return null;
+        }
+
+        // Commit: consume 5 tokens
+        for (0..5) |_| try self.advance();
+        return result;
+    }
+
+    /// Parse time of day: HH:MM:SS, HH:MM, Ham, H:MMam/pm
+    /// Consumes tokens only on success.
+    fn parseTimeOfDay(self: *Parser, afterDate: bool) ParseError!?ParsedTime {
+        const saved_cursor = self.lexer.cursor;
+        const saved_current = self.current;
+        const saved_has = self.has_current;
+        var success = false;
+        defer {
+            if (!success) {
+                self.lexer.cursor = saved_cursor;
+                self.current = saved_current;
+                self.has_current = saved_has;
+            }
+        }
+
+        // Optional "at" prefix
+        if (try self.peak(0)) |tok| {
+            if (tok.type == .string and std.ascii.eqlIgnoreCase(tok.data.string, "at")) {
+                try self.advance();
+            }
+        }
+
+        var time: ParsedTime = .{};
+
+        const head = try self.peak(0) orelse return null;
+        if (head.type != .number) return null;
+
+        const head_val = head.data.number.n.value;
+        const hours = clockComponent(head_val, 23) orelse return null;
+        time.hours = hours;
+
+        // Check for separator (: or h)
+        const sep = try self.peak(1) orelse {
+            // No separator — check for am/pm
+            if (try self.peak(1)) |meridiem_tok| {
+                if (meridiem_tok.type == .string) {
+                    if (isMeridiem(meridiem_tok.data.string)) |is_pm| {
+                        try self.advance();
+                        try self.advance();
+                        var h = hours % 12;
+                        if (is_pm) h += 12;
+                        time.hours = h;
+                        success = true;
+                        return time;
+                    }
+                }
+            }
+            if (afterDate) {
+                try self.advance();
+                success = true;
+                return time;
+            }
+            return null;
+        };
+
+        if (sep.type != .operator) {
+            // Might be am/pm directly after number
+            if (sep.type == .string) {
+                if (isMeridiem(sep.data.string)) |is_pm| {
+                    try self.advance();
+                    try self.advance();
+                    var h = hours % 12;
+                    if (is_pm) h += 12;
+                    time.hours = h;
+                    success = true;
+                    return time;
+                }
+            }
+            if (afterDate) {
+                try self.advance();
+                success = true;
+                return time;
+            }
+            return null;
+        }
+
+        const is_colon = std.mem.eql(u8, sep.data.operator, ":");
+        const is_h = std.mem.eql(u8, sep.data.operator, "h");
+
+        if (!is_colon and !is_h) {
+            if (afterDate) {
+                try self.advance();
+                success = true;
+                return time;
+            }
+            return null;
+        }
+
+        // "h" separator requires adjacency and minutes
+        if (is_h) {
+            if (!head.isAdjacent(sep)) return null;
+            if (!afterDate) {
+                const mins = try self.peak(2) orelse return null;
+                if (mins.type != .number or !sep.isAdjacent(mins)) return null;
+            }
+        }
+
+        try self.advance(); // consume head
+        try self.advance(); // consume separator
+
+        // Minutes
+        if (try self.peak(0)) |mins_tok| {
+            if (mins_tok.type == .number) {
+                const mins_val = mins_tok.data.number.n.value;
+                const mins = clockComponent(mins_val, 59) orelse return null;
+                time.minutes = mins;
+                try self.advance();
+            }
+        }
+
+        // Optional seconds
+        if (try self.peak(0)) |colon_tok| {
+            if (colon_tok.type == .operator and std.mem.eql(u8, colon_tok.data.operator, ":")) {
+                try self.advance(); // consume :
+                if (try self.peak(0)) |secs_tok| {
+                    if (secs_tok.type == .number) {
+                        const secs_val = secs_tok.data.number.n.value;
+                        const secs = clockComponent(secs_val, 60) orelse return null;
+                        time.seconds = secs;
+                        try self.advance();
+                    }
+                }
+            }
+        }
+
+        // Check for am/pm
+        if (try self.peak(0)) |meridiem_tok| {
+            if (meridiem_tok.type == .string) {
+                if (isMeridiem(meridiem_tok.data.string)) |is_pm| {
+                    try self.advance();
+                    var h = (time.hours orelse 0) % 12;
+                    if (is_pm) h += 12;
+                    time.hours = h;
+                }
+            }
+        }
+
+        success = true;
+        return time;
+    }
+
+    /// Parse natural language date: "Jan 18 2025", "18 Jan 2001", "march 3rd", etc.
+    /// Consumes tokens only on success.
+    fn parseNaturalDate(self: *Parser) ParseError!?DateTimeLiteral {
+        var result: DateTimeLiteral = .{};
+        var has_month = false;
+        var has_day = false;
+        var has_year = false;
+        var tokens_consumed: usize = 0;
+
+        // Try up to 5 tokens
+        for (0..5) |i| {
+            const tok = try self.peak(i) orelse break;
+
+            if (tok.type == .operator and std.mem.eql(u8, tok.data.operator, ",")) {
+                tokens_consumed += 1;
+                continue;
+            }
+            if (tok.type == .string and std.ascii.eqlIgnoreCase(tok.data.string, "the")) {
+                tokens_consumed += 1;
+                continue;
+            }
+            if (tok.type == .string and std.ascii.eqlIgnoreCase(tok.data.string, "of")) {
+                tokens_consumed += 1;
+                continue;
+            }
+
+            if (tok.type == .number) {
+                const val = tok.data.number.n.value;
+
+                // Check if next is am/pm — then this is a time, not a date
+                if (try self.peak(i + 1)) |next_tok| {
+                    if (next_tok.type == .string and isMeridiem(next_tok.data.string) != null) break;
+                }
+
+                if (!has_day and val >= 1 and val <= 31 and @trunc(val) == val) {
+                    // Check for ordinal suffix
+                    if (try self.peak(i + 1)) |next_tok| {
+                        if (next_tok.type == .string and isOrdinalSuffix(next_tok.data.string)) {
+                            tokens_consumed += 1;
+                        }
+                    }
+                    result.day = @intFromFloat(val);
+                    has_day = true;
+                } else if (!has_year and val >= 1000 and val <= 2100 and @trunc(val) == val) {
+                    result.year = @intFromFloat(val);
+                    has_year = true;
+                } else {
+                    break;
+                }
+                tokens_consumed += 1;
+            } else if (tok.type == .string) {
+                if (isMonthName(tok.data.string)) |month_num| {
+                    result.month = month_num;
+                    has_month = true;
+                    tokens_consumed += 1;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        // If month and (day or year), it's a date
+        if (has_month and (has_day or has_year)) {
+            if (has_month and has_year and !has_day) {
+                result.day = 1;
+            }
+            // Consume the tokens
+            for (0..tokens_consumed) |_| try self.advance();
+            return result;
+        }
+
+        return null;
+    }
+
+    /// Try to parse a datetime at the current position. Returns a DateTime AST node or null.
+    /// Consumes tokens only on success.
+    fn tryParseDateTimeExpr(self: *Parser) ParseError!?*Expr {
+        const saved_cursor = self.lexer.cursor;
+        const saved_current = self.current;
+        const saved_has = self.has_current;
+        var success = false;
+        defer {
+            if (!success) {
+                self.lexer.cursor = saved_cursor;
+                self.current = saved_current;
+                self.has_current = saved_has;
+            }
+        }
+
+        var lit: DateTimeLiteral = .{};
+        var found = false;
+
+        // Try numeric date (YYYY/MM/DD, DD/MM/YYYY, MM/DD/YYYY)
+        if (try self.parseNumericDate()) |d| {
+            lit = d;
+            found = true;
+        } else if (try self.parseNaturalDate()) |d| {
+            lit = d;
+            found = true;
+        }
+
+        if (!found) {
+            // Try time only
+            if (try self.parseTimeOfDay(false)) |t| {
+                lit.time = t;
+                found = true;
+            }
+        } else {
+            // After a date, try to parse time
+            if (try self.parseTimeOfDay(true)) |t| {
+                lit.time = t;
+            }
+        }
+
+        if (!found) return null;
+
+        // Build DateTime from the literal
+        const now = if (self.now != 0) self.now else std.time.timestamp();
+        const today_days = @divFloor(now, 86400);
+        const civil = datetime_mod.daysToCivil(today_days);
+
+        const year = lit.year orelse civil.year;
+        const month = lit.month orelse civil.month;
+        const day = lit.day orelse civil.day;
+
+        var hour: u8 = 0;
+        var minute: u8 = 0;
+        var second: u8 = 0;
+        if (lit.time) |t| {
+            hour = t.hours orelse 0;
+            minute = t.minutes orelse 0;
+            second = t.seconds orelse 0;
+        }
+
+        const days = datetime_mod.civilToDays(year, month, day);
+        const secs_of_day = @as(i64, hour) * 3600 + @as(i64, minute) * 60 + second;
+        const timestamp = days * 86400 + secs_of_day;
+
+        const dt = datetime_mod.DateTime{
+            .timestamp = timestamp,
+            .nanosecond = 0,
+            .utc_offset_seconds = null,
+        };
+
+        const node = try self.allocator().create(Expr);
+        node.* = .{ .datetime = dt };
+        success = true;
+        return node;
     }
 
     fn parseExpression(self: *Parser, min_prec: i32) ParseError!*Expr {
@@ -297,6 +737,9 @@ pub const Parser = struct {
     }
 
     fn parsePrimary(self: *Parser) ParseError!*Expr {
+        // Try to parse a datetime literal first
+        if (try self.tryParseDateTimeExpr()) |dt_node| return dt_node;
+
         const tok = try self.peek() orelse return error.UnexpectedEndOfInput;
 
         switch (tok.type) {

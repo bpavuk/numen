@@ -356,7 +356,7 @@ pub const Value = union(enum) {
             .number => |n| n.render(allocator, .decimal),
             .boolean => |b| allocator.dupe(u8, if (b) "true" else "false"),
             .string => |s| allocator.dupe(u8, s),
-            .datetime => |dt| dt.toRFC3339(allocator),
+            .datetime => |dt| dt.toDisplayString(allocator),
             .duration => |d| d.toString(allocator),
         };
     }
