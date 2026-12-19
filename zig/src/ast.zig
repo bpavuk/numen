@@ -15,6 +15,13 @@ pub const Expr = union(enum) {
     datetime: datetime_mod.DateTime,
     duration: datetime_mod.Duration,
     percent: *Expr,
+    /// Number format conversion: "256 to hex", "0xFF to dec"
+    format_conversion: FormatConversionExpr,
+
+    pub const FormatConversionExpr = struct {
+        expr: *Expr,
+        format: []const u8, // "hex", "binary", "octal", "dec", "decimal"
+    };
 
     pub const Binary = struct {
         op: []const u8,

@@ -37,7 +37,27 @@ pub fn eval(allocator: std.mem.Allocator, expr: *const Expr, unit_db: ?*unit_mod
         .unit => |u| evalUnit(allocator, u, unit_db),
         .conversion => |c| evalConversion(allocator, c, unit_db),
         .percent => |p| evalPercent(allocator, p, unit_db),
+        .format_conversion => |fc| evalFormatConversion(allocator, fc, unit_db),
     };
+}
+
+fn evalFormatConversion(allocator: std.mem.Allocator, fc: Expr.FormatConversionExpr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const v = try eval(allocator, fc.expr, unit_db);
+    if (v != .number) return error.TypeMismatch;
+
+    const fmt = fc.format;
+    const output_format: value.NumberOutputFormat = if (std.mem.eql(u8, fmt, "hex") or std.mem.eql(u8, fmt, "hexadecimal"))
+        .hexadecimal
+    else if (std.mem.eql(u8, fmt, "binary"))
+        .binary
+    else if (std.mem.eql(u8, fmt, "octal"))
+        .octal
+    else
+        .decimal;
+
+    // Render the number in the target format and return as a string
+    const rendered = try v.number.render(allocator, output_format);
+    return .{ .string = rendered };
 }
 
 fn evalPercent(allocator: std.mem.Allocator, inner: *const Expr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {

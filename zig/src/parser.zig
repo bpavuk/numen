@@ -247,14 +247,27 @@ pub const Parser = struct {
 
         try self.advance();
 
-        // Parse the target unit (a string token)
+        // Parse the target (a string token)
         const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
         if (target_tok.type != .string) return error.UnexpectedToken;
-        const target_unit = target_tok.data.string;
+        const target = target_tok.data.string;
         try self.advance();
 
+        // Check if it's a number format conversion
+        const format_names = [_][]const u8{ "hex", "hexadecimal", "binary", "octal", "dec", "decimal" };
+        for (format_names) |fmt| {
+            if (std.mem.eql(u8, target, fmt)) {
+                const conv = try self.allocator().create(Expr.FormatConversionExpr);
+                conv.* = .{ .expr = lhs, .format = target };
+                const node = try self.allocator().create(Expr);
+                node.* = .{ .format_conversion = conv.* };
+                return node;
+            }
+        }
+
+        // Otherwise it's a unit conversion
         const conv = try self.allocator().create(Expr.ConversionExpr);
-        conv.* = .{ .expr = lhs, .target_unit = target_unit };
+        conv.* = .{ .expr = lhs, .target_unit = target };
         const node = try self.allocator().create(Expr);
         node.* = .{ .conversion = conv.* };
         return node;
