@@ -10,6 +10,7 @@ pub const unit = @import("unit.zig");
 pub const builtin_units = @import("builtin_units.zig");
 pub const datetime = @import("datetime.zig");
 pub const timezone = @import("timezone.zig");
+pub const locale = @import("locale.zig");
 
 pub const Number = value.Number;
 pub const Value = value.Value;
