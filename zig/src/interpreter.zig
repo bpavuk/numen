@@ -133,6 +133,50 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
         return .{ .boolean = lhs.boolean or rhs.boolean };
     }
 
+    // Duration comparisons
+    if (lhs == .duration and rhs == .duration) {
+        const l_secs = lhs.duration.totalSeconds();
+        const r_secs = rhs.duration.totalSeconds();
+        if (std.mem.eql(u8, op, "==")) return .{ .boolean = l_secs == r_secs };
+        if (std.mem.eql(u8, op, "!=")) return .{ .boolean = l_secs != r_secs };
+        if (std.mem.eql(u8, op, "<")) return .{ .boolean = l_secs < r_secs };
+        if (std.mem.eql(u8, op, "<=")) return .{ .boolean = l_secs <= r_secs };
+        if (std.mem.eql(u8, op, ">")) return .{ .boolean = l_secs > r_secs };
+        if (std.mem.eql(u8, op, ">=")) return .{ .boolean = l_secs >= r_secs };
+    }
+
+    // Comparison operators with unit conversion
+    if (std.mem.eql(u8, op, "==") or std.mem.eql(u8, op, "!=") or
+        std.mem.eql(u8, op, "<") or std.mem.eql(u8, op, "<=") or
+        std.mem.eql(u8, op, ">") or std.mem.eql(u8, op, ">="))
+    {
+        if (lhs == .number and rhs == .number and unit_db != null) {
+            const l = lhs.number;
+            const r = rhs.number;
+            const l_val = l.value;
+            var r_val = r.value;
+
+            // If both have units, convert rhs to lhs's unit
+            if (l.unit != null and r.unit != null) {
+                const db = unit_db.?;
+                if (l.unit.?.sole()) |l_sole| {
+                    if (r.unit.?.sole()) |r_sole| {
+                        if (std.mem.eql(u8, l_sole.dimension, r_sole.dimension)) {
+                            r_val = db.convert(r.value, r_sole, l_sole) catch r.value;
+                        }
+                    }
+                }
+            }
+
+            if (std.mem.eql(u8, op, "==")) return .{ .boolean = l_val == r_val };
+            if (std.mem.eql(u8, op, "!=")) return .{ .boolean = l_val != r_val };
+            if (std.mem.eql(u8, op, "<")) return .{ .boolean = l_val < r_val };
+            if (std.mem.eql(u8, op, "<=")) return .{ .boolean = l_val <= r_val };
+            if (std.mem.eql(u8, op, ">")) return .{ .boolean = l_val > r_val };
+            if (std.mem.eql(u8, op, ">=")) return .{ .boolean = l_val >= r_val };
+        }
+    }
+
     // Comparison operators
     if (std.mem.eql(u8, op, "==")) {
         if (lhs == .number and rhs == .number) return .{ .boolean = lhs.number.eql(rhs.number) };
