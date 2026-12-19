@@ -320,7 +320,7 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                         // Currency must be combined with a pure time unit (for rate)
                         const other_dim = if (l_dim.currency != 0) r_dim else l_dim;
                         if (other_dim.length != 0 or other_dim.mass != 0 or other_dim.data != 0 or
-                            other_dim.temperature != 0 or other_dim.angle != 0)
+                            other_dim.temperature != 0 or other_dim.angle != 0 or other_dim.currency != 0)
                         {
                             return error.InvalidArgumentType; // Currency can only combine as rate
                         }
@@ -372,10 +372,12 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                 if (l.unit != null and r.unit != null) {
                     const l_dim = l.unit.?.dimension();
                     const r_dim = r.unit.?.dimension();
-                    // Currency in numerator: denominator must be pure time (for rate)
+                    // Currency in numerator: denominator must be pure time OR same currency (cancels)
                     if (l_dim.currency != 0) {
-                        if (r_dim.length != 0 or r_dim.mass != 0 or r_dim.data != 0 or
-                            r_dim.temperature != 0 or r_dim.angle != 0 or r_dim.currency != 0)
+                        if (r_dim.currency != 0) {
+                            // Same currency: allow (will cancel to dimensionless)
+                        } else if (r_dim.length != 0 or r_dim.mass != 0 or r_dim.data != 0 or
+                            r_dim.temperature != 0 or r_dim.angle != 0)
                         {
                             return error.InvalidArgumentType; // Currency rate must be per time
                         }
