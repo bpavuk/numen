@@ -780,10 +780,25 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         if (result != .number) return error.InvalidArgumentType;
         for (args_slice[1..]) |arg| {
             if (arg != .number) return error.InvalidArgumentType;
+            // Reconcile units: convert arg to result's unit if compatible
+            var arg_val = arg.number;
+            if (unit_db != null and result.number.unit != null and arg.number.unit != null) {
+                const db = unit_db.?;
+                const r_dim = result.number.unit.?.dimension();
+                const a_dim = arg.number.unit.?.dimension();
+                if (r_dim.eql(a_dim)) {
+                    if (result.number.unit.?.sole()) |r_sole| {
+                        if (arg.number.unit.?.sole()) |a_sole| {
+                            arg_val.value = db.convert(arg.number.value, a_sole, r_sole) catch arg.number.value;
+                            arg_val.unit = result.number.unit;
+                        }
+                    }
+                }
+            }
             if (std.mem.eql(u8, name, "min")) {
-                if (arg.number.lessThan(result.number)) result = arg;
+                if (arg_val.lessThan(result.number)) result = .{ .number = arg_val };
             } else {
-                if (arg.number.greaterThan(result.number)) result = arg;
+                if (arg_val.greaterThan(result.number)) result = .{ .number = arg_val };
             }
         }
         return result;
