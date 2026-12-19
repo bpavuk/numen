@@ -9,6 +9,7 @@ pub const functions = @import("functions.zig");
 pub const unit = @import("unit.zig");
 pub const builtin_units = @import("builtin_units.zig");
 pub const datetime = @import("datetime.zig");
+pub const timezone = @import("timezone.zig");
 
 pub const Number = value.Number;
 pub const Value = value.Value;
@@ -19,6 +20,7 @@ pub const CompoundUnit = unit.CompoundUnit;
 pub const Dimension = unit.Dimension;
 pub const Duration = datetime.Duration;
 pub const DateTime = datetime.DateTime;
+pub const Timezone = timezone.Timezone;
 
 pub const EvalOptions = struct {
     now: ?i64 = null,
