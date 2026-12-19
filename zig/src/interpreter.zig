@@ -36,7 +36,17 @@ pub fn eval(allocator: std.mem.Allocator, expr: *const Expr, unit_db: ?*unit_mod
         .function_call => |fc| evalFunctionCall(allocator, fc, unit_db),
         .unit => |u| evalUnit(allocator, u, unit_db),
         .conversion => |c| evalConversion(allocator, c, unit_db),
+        .percent => |p| evalPercent(allocator, p, unit_db),
     };
+}
+
+fn evalPercent(allocator: std.mem.Allocator, inner: *const Expr, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {
+    const v = try eval(allocator, inner, unit_db);
+    if (v != .number) return error.TypeMismatch;
+    var result = v.number;
+    result.value = result.value / 100.0;
+    result.is_percentage = true;
+    return .{ .number = result };
 }
 
 fn evalUnary(allocator: std.mem.Allocator, u: Expr.Unary, unit_db: ?*unit_mod.UnitDatabase) EvalError!Value {

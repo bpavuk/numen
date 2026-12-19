@@ -135,6 +135,50 @@ pub const Parser = struct {
 
             if (tok.type == .operator) {
                 op_str = tok.data.operator;
+                // Postfix percent vs modulo: check if % is adjacent to previous char
+                if (std.mem.eql(u8, op_str, "%") and min_prec <= 4) {
+                    // Check the character before % in the raw input
+                    const is_postfix = tok.start > 0 and !std.ascii.isWhitespace(self.lexer.data[tok.start - 1]);
+
+                    if (is_postfix) {
+                        // Save state to peek ahead for "of"
+                        const old_cursor = self.lexer.cursor;
+                        const old_has = self.has_current;
+                        const old_current = self.current;
+
+                        try self.advance(); // consume %
+                        var is_of = false;
+                        if (try self.peek()) |next_tok| {
+                            if (next_tok.type == .string and std.mem.eql(u8, next_tok.data.string, "of")) {
+                                is_of = true;
+                            }
+                        }
+
+                        if (is_of) {
+                            try self.advance(); // consume "of"
+                            const rhs = try self.parseExpression(4);
+                            const percent_node = try self.allocator().create(Expr);
+                            percent_node.* = .{ .percent = lhs };
+                            const binary = try self.allocator().create(Expr.Binary);
+                            binary.* = .{ .op = "*", .lhs = percent_node, .rhs = rhs };
+                            const node = try self.allocator().create(Expr);
+                            node.* = .{ .binary = binary.* };
+                            lhs = node;
+                            continue;
+                        }
+
+                        // Not "% of" — restore and treat as postfix percent literal
+                        self.lexer.cursor = old_cursor;
+                        self.has_current = old_has;
+                        self.current = old_current;
+                        try self.advance(); // consume %
+                        const percent_node = try self.allocator().create(Expr);
+                        percent_node.* = .{ .percent = lhs };
+                        lhs = percent_node;
+                        continue;
+                    }
+                    // Spaced % is modulo — fall through to normal operator handling
+                }
                 // Implicit multiplication: number/paren followed by (
                 if (std.mem.eql(u8, op_str, "(") and min_prec <= 4) {
                     // Check if LHS is a value that can be multiplied

@@ -14,6 +14,7 @@ pub const Expr = union(enum) {
     conversion: ConversionExpr,
     datetime: datetime_mod.DateTime,
     duration: datetime_mod.Duration,
+    percent: *Expr,
 
     pub const Binary = struct {
         op: []const u8,
