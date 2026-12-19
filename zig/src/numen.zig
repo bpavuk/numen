@@ -313,3 +313,29 @@ test "duration: 2 hours" {
     defer allocator.free(result);
     try std.testing.expectEqualStrings("2 hrs", result);
 }
+
+// Natural language feature tests
+test "today keyword" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "today", .{});
+    defer allocator.free(result);
+    // Should be a date at midnight UTC (format: YYYY-MM-DDT00:00:00Z)
+    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+}
+
+test "yesterday keyword" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "yesterday", .{});
+    defer allocator.free(result);
+    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+}
+
+test "tomorrow keyword" {
+    const allocator = std.testing.allocator;
+
+    const result = try evaluate(allocator, "tomorrow", .{});
+    defer allocator.free(result);
+    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+}

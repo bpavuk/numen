@@ -244,6 +244,37 @@ pub const Parser = struct {
                     node.* = .{ .boolean = false };
                     return node;
                 }
+                // Natural language date keywords
+                if (std.mem.eql(u8, s, "now")) {
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .datetime = datetime_mod.DateTime.now() };
+                    return node;
+                }
+                if (std.mem.eql(u8, s, "today")) {
+                    try self.advance();
+                    const now = std.time.timestamp();
+                    const today = now - @rem(now, 86400);
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
+                    return node;
+                }
+                if (std.mem.eql(u8, s, "yesterday")) {
+                    try self.advance();
+                    const now = std.time.timestamp();
+                    const today = now - @rem(now, 86400) - 86400;
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
+                    return node;
+                }
+                if (std.mem.eql(u8, s, "tomorrow")) {
+                    try self.advance();
+                    const now = std.time.timestamp();
+                    const today = now - @rem(now, 86400) + 86400;
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
+                    return node;
+                }
                 if (self.isFunctionCall()) {
                     return self.parseFunctionCall();
                 }
