@@ -26,23 +26,24 @@ while IFS= read -r line; do
     fi
 done <<< "$OUTPUT"
 
-# Unit test results
-if [[ "$OUTPUT" =~ ([0-9]+)/([0-9]+)\ tests\ passed ]]; then
-    UNIT_PASSED="${BASH_REMATCH[1]}"
-    UNIT_TOTAL="${BASH_REMATCH[2]}"
+# Check for unit test failures
+if echo "$OUTPUT" | grep -q "numen.test.*failed"; then
+    UNIT_STATUS="⚠ SOME FAILED"
+    UNIT_FAILED=$(echo "$OUTPUT" | grep -c "numen.test.*failed" || true)
 else
-    UNIT_PASSED="?"
-    UNIT_TOTAL="?"
+    UNIT_STATUS="✓ all passed"
+    UNIT_FAILED=0
 fi
 
-# Check for leaks and failures
-if [[ "$OUTPUT" =~ "leaked" ]]; then
+# Check for leaks
+if echo "$OUTPUT" | grep -q "leaked"; then
     LEAK_STATUS="⚠ LEAKS"
 else
     LEAK_STATUS="✓ no leaks"
 fi
 
-if [[ "$OUTPUT" =~ "signal" ]]; then
+# Check for crashes
+if echo "$OUTPUT" | grep -qE "signal [0-9]+|panic:"; then
     CRASH_STATUS="💥 CRASH"
 else
     CRASH_STATUS="✓ no crashes"
@@ -67,7 +68,7 @@ printf "%s\n" "------------------------------------------------------------"
 overall_pct=$(awk "BEGIN {printf \"%.1f\", ($TOTAL_PASSED/$TOTAL_TESTS)*100}")
 printf "%-20s %10s %8s %7.1f%%\n" "TOTAL" "$TOTAL_PASSED" "$TOTAL_TESTS" "$overall_pct"
 echo ""
-echo "Unit tests: $UNIT_PASSED/$UNIT_TOTAL passed"
+echo "Unit tests: $UNIT_STATUS ($UNIT_FAILED failed)"
 echo "Memory: $LEAK_STATUS"
 echo "Crashes: $CRASH_STATUS"
 echo ""
