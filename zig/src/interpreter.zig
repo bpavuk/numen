@@ -202,19 +202,20 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
 
         // Arithmetic with unit handling
         if (std.mem.eql(u8, op, "+") or std.mem.eql(u8, op, "-")) {
-            // Percentage semantics: 100 + 10% = 100 + 10 = 110
-            // 100 - 10% = 100 - 10 = 90
-            if (l.is_percentage and !r.is_percentage) {
-                const pct_value = l.value * r.value;
-                var result = r;
-                result.value = if (std.mem.eql(u8, op, "+")) r.value + pct_value else r.value - pct_value;
-                result.is_percentage = false;
-                return .{ .number = result };
-            }
+            // Percentage semantics: only right-side percentage means "of left operand"
+            // 100 + 10% = 100 + (10% of 100) = 110
+            // 10% + 100 = 0.1 + 100 = 100.1 (left percentage is just a fraction)
             if (!l.is_percentage and r.is_percentage) {
                 const pct_value = r.value * l.value;
                 var result = l;
                 result.value = if (std.mem.eql(u8, op, "+")) l.value + pct_value else l.value - pct_value;
+                result.is_percentage = false;
+                return .{ .number = result };
+            }
+            // Left-side percentage: treat as plain fraction, fall through to normal addition
+            if (l.is_percentage and !r.is_percentage) {
+                var result = l;
+                result.value = if (std.mem.eql(u8, op, "+")) l.value + r.value else l.value - r.value;
                 result.is_percentage = false;
                 return .{ .number = result };
             }
@@ -236,8 +237,16 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
             }
             return .{ .number = if (std.mem.eql(u8, op, "+")) l.add(r) else l.sub(r) };
         }
-        if (std.mem.eql(u8, op, "*")) return .{ .number = l.mul(r) };
-        if (std.mem.eql(u8, op, "/")) return .{ .number = try l.div(r) };
+        if (std.mem.eql(u8, op, "*")) {
+            var result = l.mul(r);
+            result.is_percentage = false;
+            return .{ .number = result };
+        }
+        if (std.mem.eql(u8, op, "/")) {
+            var result = try l.div(r);
+            result.is_percentage = false;
+            return .{ .number = result };
+        }
         if (std.mem.eql(u8, op, "%")) return .{ .number = try l.mod(r) };
         if (std.mem.eql(u8, op, "^")) {
             // Negative base with non-integer exponent is undefined
@@ -407,7 +416,7 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
 
     // Multi-arg math functions
     if (std.mem.eql(u8, name, "atan2") or std.mem.eql(u8, name, "pow") or
-        std.mem.eql(u8, name, "root") or std.mem.eql(u8, name, "hypot"))
+        std.mem.eql(u8, name, "root") or std.mem.eql(u8, name, "nrt") or std.mem.eql(u8, name, "hypot"))
     {
         if (std.mem.eql(u8, name, "hypot")) {
             // hypot can take 2 or 3 args
@@ -443,6 +452,17 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
             if (n == 0) return error.InvalidArgumentType;
             if (x < 0 and @rem(n, 2) != 0) {
                 // Odd root of negative number
+                const abs_result = std.math.pow(f64, -x, 1.0 / n);
+                return .{ .number = Number.init(-abs_result) };
+            }
+            return .{ .number = Number.init(std.math.pow(f64, x, 1.0 / n)) };
+        }
+        if (std.mem.eql(u8, name, "nrt")) {
+            // nrt(x, n) = x^(1/n) — same as root
+            const x = args_slice[0].number.value;
+            const n = args_slice[1].number.value;
+            if (n == 0) return error.InvalidArgumentType;
+            if (x < 0 and @rem(n, 2) != 0) {
                 const abs_result = std.math.pow(f64, -x, 1.0 / n);
                 return .{ .number = Number.init(-abs_result) };
             }

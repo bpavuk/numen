@@ -167,7 +167,8 @@ pub const Number = struct {
 
         const abs_val = @abs(self.value);
         // Use scientific notation for very large or very small numbers
-        const SCIENTIFIC_THRESHOLD: f64 = 1e15;
+        // Matches C++: SCIENTIFIC_THRESHOLD = 1e40
+        const SCIENTIFIC_THRESHOLD: f64 = 1e40;
         const SCIENTIFIC_LOW_THRESHOLD: f64 = 1e-6;
 
         if (abs_val >= SCIENTIFIC_THRESHOLD or (abs_val > 0 and abs_val < SCIENTIFIC_LOW_THRESHOLD)) {

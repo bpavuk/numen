@@ -135,12 +135,14 @@ pub const Parser = struct {
 
             if (tok.type == .operator) {
                 op_str = tok.data.operator;
-                // Postfix percent vs modulo: check if % is adjacent to previous char
+                // Postfix percent vs modulo: check adjacency and what follows
                 if (std.mem.eql(u8, op_str, "%") and min_prec <= 4) {
                     // Check the character before % in the raw input
-                    const is_postfix = tok.start > 0 and !std.ascii.isWhitespace(self.lexer.data[tok.start - 1]);
+                    const is_adjacent = tok.start > 0 and !std.ascii.isWhitespace(self.lexer.data[tok.start - 1]);
+                    // Check what follows %: if it's a digit, it's modulo (10%3)
+                    const followed_by_digit = tok.end < self.lexer.data.len and std.ascii.isDigit(self.lexer.data[tok.end]);
 
-                    if (is_postfix) {
+                    if (is_adjacent and !followed_by_digit) {
                         // Save state to peek ahead for "of"
                         const old_cursor = self.lexer.cursor;
                         const old_has = self.has_current;
