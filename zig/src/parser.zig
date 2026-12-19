@@ -741,8 +741,14 @@ pub const Parser = struct {
             } else if (tok.type == .string) {
                 // Word operator aliases like "mod", "div", "mul"
                 op_str = tok.data.string;
-                // Check for "to" conversion operator (precedence 2, between * and comparison)
-                if ((std.mem.eql(u8, op_str, "to") or std.mem.eql(u8, op_str, "in")) and min_prec <= 2) {
+                // Implicit multiplication: number followed by pi/e constant
+                const is_const = std.mem.eql(u8, op_str, "pi") or std.mem.eql(u8, op_str, "π") or
+                    std.mem.eql(u8, op_str, "e");
+                if (is_const and min_prec <= 4 and lhs.* == .number) {
+                    op_str = "*";
+                    op_def = findOperator("*").?;
+                    implicit = true;
+                } else if ((std.mem.eql(u8, op_str, "to") or std.mem.eql(u8, op_str, "in")) and min_prec <= 2) {
                     try self.advance(); // consume "to"
                     const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
                     if (target_tok.type != .string) return error.UnexpectedToken;
@@ -773,14 +779,17 @@ pub const Parser = struct {
 
                 op_def = findOperator(op_str) orelse break;
                 // Only treat as operator if it's an alias (not the primary id)
-                var is_alias = false;
-                for (op_def.aliases) |alias| {
-                    if (std.mem.eql(u8, alias, op_str) and !std.mem.eql(u8, alias, op_def.id)) {
-                        is_alias = true;
-                        break;
+                // Skip alias check for implicit multiplication
+                if (!implicit) {
+                    var is_alias = false;
+                    for (op_def.aliases) |alias| {
+                        if (std.mem.eql(u8, alias, op_str) and !std.mem.eql(u8, alias, op_def.id)) {
+                            is_alias = true;
+                            break;
+                        }
                     }
+                    if (!is_alias) break;
                 }
-                if (!is_alias) break;
             } else if (tok.type == .number and min_prec <= 4) {
                 // Implicit multiplication: paren followed by number: (1+5)2
                 if (lhs.* == .paren) {
@@ -905,12 +914,90 @@ pub const Parser = struct {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .number = value.Number.init(std.math.pi) };
+                    // pi2 = pi * 2 — if next is not an operator and not ")", implicit multiply
+                    if (try self.peek()) |next_tok| {
+                        const is_op = next_tok.type == .operator or
+                            (next_tok.type == .string and
+                                (std.mem.eql(u8, next_tok.data.string, "to") or
+                                 std.mem.eql(u8, next_tok.data.string, "in")));
+                        if (!is_op and !(next_tok.type == .operator and std.mem.eql(u8, next_tok.data.operator, ")"))) {
+                            const rhs = try self.parseExpression(5); // EXPONENT_PRECEDENCE
+                            const bin = try self.allocator().create(Expr.Binary);
+                            bin.* = .{ .op = "*", .lhs = node, .rhs = rhs };
+                            const bin_node = try self.allocator().create(Expr);
+                            bin_node.* = .{ .binary = bin.* };
+                            return bin_node;
+                        }
+                    }
+                    // Check for unit after constant (e.g. "pi km")
+                    if (self.unit_db != null) {
+                        if (try self.peek()) |next_tok| {
+                            if (next_tok.type == .string) {
+                                const unit_name = next_tok.data.string;
+                                var is_unit = false;
+                                if (try self.unit_db.?.findUnit(unit_name)) |_| {
+                                    is_unit = true;
+                                } else {
+                                    var compounds = try self.unit_db.?.findCompounds(unit_name);
+                                    defer compounds.deinit(self.unit_db.?.allocator());
+                                    if (compounds.items.len > 0) is_unit = true;
+                                }
+                                if (is_unit) {
+                                    try self.advance();
+                                    const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                                    unit_expr.* = .{ .expr = node, .unit_name = unit_name };
+                                    const unit_node = try self.allocator().create(Expr);
+                                    unit_node.* = .{ .unit = unit_expr.* };
+                                    return unit_node;
+                                }
+                            }
+                        }
+                    }
                     return node;
                 }
                 if (std.mem.eql(u8, s, "e")) {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .number = value.Number.init(std.math.e) };
+                    // e2 = e * 2
+                    if (try self.peek()) |next_tok| {
+                        const is_op = next_tok.type == .operator or
+                            (next_tok.type == .string and
+                                (std.mem.eql(u8, next_tok.data.string, "to") or
+                                 std.mem.eql(u8, next_tok.data.string, "in")));
+                        if (!is_op and !(next_tok.type == .operator and std.mem.eql(u8, next_tok.data.operator, ")"))) {
+                            const rhs = try self.parseExpression(5);
+                            const bin = try self.allocator().create(Expr.Binary);
+                            bin.* = .{ .op = "*", .lhs = node, .rhs = rhs };
+                            const bin_node = try self.allocator().create(Expr);
+                            bin_node.* = .{ .binary = bin.* };
+                            return bin_node;
+                        }
+                    }
+                    // Check for unit after constant
+                    if (self.unit_db != null) {
+                        if (try self.peek()) |next_tok| {
+                            if (next_tok.type == .string) {
+                                const unit_name = next_tok.data.string;
+                                var is_unit = false;
+                                if (try self.unit_db.?.findUnit(unit_name)) |_| {
+                                    is_unit = true;
+                                } else {
+                                    var compounds = try self.unit_db.?.findCompounds(unit_name);
+                                    defer compounds.deinit(self.unit_db.?.allocator());
+                                    if (compounds.items.len > 0) is_unit = true;
+                                }
+                                if (is_unit) {
+                                    try self.advance();
+                                    const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                                    unit_expr.* = .{ .expr = node, .unit_name = unit_name };
+                                    const unit_node = try self.allocator().create(Expr);
+                                    unit_node.* = .{ .unit = unit_expr.* };
+                                    return unit_node;
+                                }
+                            }
+                        }
+                    }
                     return node;
                 }
                 // Natural language date keywords
@@ -946,6 +1033,28 @@ pub const Parser = struct {
                 }
                 if (self.isFunctionCall()) {
                     return self.parseFunctionCall();
+                }
+                // Check if this string is a unit (e.g. "km" in "pi km")
+                if (self.unit_db != null) {
+                    var is_unit = false;
+                    if (try self.unit_db.?.findUnit(s)) |_| {
+                        is_unit = true;
+                    } else {
+                        var compounds = try self.unit_db.?.findCompounds(s);
+                        defer compounds.deinit(self.unit_db.?.allocator());
+                        if (compounds.items.len > 0) is_unit = true;
+                    }
+                    if (is_unit) {
+                        try self.advance();
+                        // Create implicit 1 with this unit
+                        const num_node = try self.allocator().create(Expr);
+                        num_node.* = .{ .number = value.Number.init(1) };
+                        const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                        unit_expr.* = .{ .expr = num_node, .unit_name = s };
+                        const unit_node = try self.allocator().create(Expr);
+                        unit_node.* = .{ .unit = unit_expr.* };
+                        return unit_node;
+                    }
                 }
                 try self.advance();
                 const node = try self.allocator().create(Expr);
