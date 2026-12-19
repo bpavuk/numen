@@ -582,6 +582,14 @@ pub const UnitDatabase = struct {
             return result;
         }
 
+        // Parse compound syntax: unit*unit, unit/unit, etc.
+        if (std.mem.indexOfAny(u8, q, "*/") != null) {
+            if (try self.expandComposition(q)) |compound| {
+                try result.append(self.allocator(), compound);
+                return result;
+            }
+        }
+
         // Check compound aliases
         for (compound_aliases) |alias| {
             if (std.ascii.eqlIgnoreCase(alias.name, q)) {

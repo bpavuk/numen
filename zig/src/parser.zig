@@ -752,8 +752,40 @@ pub const Parser = struct {
                     try self.advance(); // consume "to"
                     const target_tok = try self.peek() orelse return error.UnexpectedEndOfInput;
                     if (target_tok.type != .string) return error.UnexpectedToken;
-                    const target = target_tok.data.string;
+                    var target = target_tok.data.string;
                     try self.advance();
+
+                    // Parse compound target: unit (* or / unit)*
+                    var target_buf: [256]u8 = undefined;
+                    var target_len: usize = target.len;
+                    @memcpy(target_buf[0..target.len], target);
+                    while (true) {
+                        const op_tok = try self.peak(0) orelse break;
+                        if (op_tok.type != .operator) break;
+                        if (!std.mem.eql(u8, op_tok.data.operator, "*") and
+                            !std.mem.eql(u8, op_tok.data.operator, "/")) break;
+                        const unit_tok = try self.peak(1) orelse break;
+                        if (unit_tok.type != .string) break;
+                        // Check if it's a valid unit
+                        var valid = false;
+                        if (try self.unit_db.?.findUnit(unit_tok.data.string)) |_| {
+                            valid = true;
+                        } else {
+                            var compounds = try self.unit_db.?.findCompounds(unit_tok.data.string);
+                            defer compounds.deinit(self.unit_db.?.allocator());
+                            if (compounds.items.len > 0) valid = true;
+                        }
+                        if (!valid) break;
+                        // Append operator and unit to target
+                        if (target_len + 1 + unit_tok.data.string.len > target_buf.len) break;
+                        target_buf[target_len] = op_tok.data.operator[0];
+                        target_len += 1;
+                        @memcpy(target_buf[target_len .. target_len + unit_tok.data.string.len], unit_tok.data.string);
+                        target_len += unit_tok.data.string.len;
+                        try self.advance(); // consume operator
+                        try self.advance(); // consume unit
+                    }
+                    target = target_buf[0..target_len];
 
                     // Check if it's a number format conversion
                     const format_names = [_][]const u8{ "hex", "hexadecimal", "binary", "octal", "dec", "decimal" };
