@@ -306,7 +306,7 @@ test "duration: 5 days" {
 
     const result = try evaluate(allocator, "5 days", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("5 days", result);
+    try std.testing.expectEqualStrings("5d", result);
 }
 
 test "duration: 2 hours" {
@@ -314,7 +314,7 @@ test "duration: 2 hours" {
 
     const result = try evaluate(allocator, "2 hours", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("2 hrs", result);
+    try std.testing.expectEqualStrings("2h", result);
 }
 
 // Natural language feature tests

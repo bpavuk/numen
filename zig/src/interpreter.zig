@@ -92,10 +92,42 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
     const rhs = try eval(allocator, b.rhs, unit_db);
     const op = b.op;
 
+    // Helper: convert a number with duration unit to Duration
+    const numberToDuration = struct {
+        fn convert(n: Number, db: *unit_mod.UnitDatabase) ?datetime_mod.Duration {
+            _ = db;
+            if (n.unit == null) return null;
+            const compound = n.unit.?;
+            const sole = compound.sole() orelse return null;
+            if (!std.mem.eql(u8, sole.dimension, unit_mod.dimensions.DURATION)) return null;
+            const total_secs = n.value * sole.factor;
+            var dur = datetime_mod.Duration.fromSeconds(@intFromFloat(total_secs));
+            const frac = total_secs - @as(f64, @floatFromInt(@as(i64, @intFromFloat(total_secs))));
+            if (frac != 0) dur.nanoseconds = @intFromFloat(frac * 1_000_000_000);
+            if (std.mem.eql(u8, sole.id, "year") or std.mem.eql(u8, sole.id, "yr")) {
+                dur = datetime_mod.Duration{ .years = @intFromFloat(n.value) };
+            } else if (std.mem.eql(u8, sole.id, "month") or std.mem.eql(u8, sole.id, "mo")) {
+                dur = datetime_mod.Duration{ .months = @intFromFloat(n.value) };
+            }
+            return dur;
+        }
+    }.convert;
+
     // Datetime + duration, datetime - duration
     if (lhs == .datetime and rhs == .duration) {
         if (std.mem.eql(u8, op, "+")) return .{ .datetime = lhs.datetime.addDuration(rhs.duration) };
         if (std.mem.eql(u8, op, "-")) return .{ .datetime = lhs.datetime.subDuration(rhs.duration) };
+    }
+    if (lhs == .datetime and rhs == .number and unit_db != null) {
+        if (numberToDuration(rhs.number, unit_db.?)) |dur| {
+            if (std.mem.eql(u8, op, "+")) return .{ .datetime = lhs.datetime.addDuration(dur) };
+            if (std.mem.eql(u8, op, "-")) return .{ .datetime = lhs.datetime.subDuration(dur) };
+        }
+    }
+    if (lhs == .number and unit_db != null and rhs == .datetime) {
+        if (numberToDuration(lhs.number, unit_db.?)) |dur| {
+            if (std.mem.eql(u8, op, "+")) return .{ .datetime = rhs.datetime.addDuration(dur) };
+        }
     }
     if (lhs == .duration and rhs == .datetime) {
         if (std.mem.eql(u8, op, "+")) return .{ .datetime = rhs.datetime.addDuration(lhs.duration) };
@@ -104,6 +136,15 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
     if (lhs == .duration and rhs == .duration) {
         if (std.mem.eql(u8, op, "+")) return .{ .duration = lhs.duration.add(rhs.duration) };
         if (std.mem.eql(u8, op, "-")) return .{ .duration = lhs.duration.sub(rhs.duration) };
+    }
+    // Number with duration unit +/- Number with duration unit
+    if (lhs == .number and rhs == .number and unit_db != null) {
+        const l_dur = numberToDuration(lhs.number, unit_db.?);
+        const r_dur = numberToDuration(rhs.number, unit_db.?);
+        if (l_dur != null and r_dur != null) {
+            if (std.mem.eql(u8, op, "+")) return .{ .duration = l_dur.?.add(r_dur.?) };
+            if (std.mem.eql(u8, op, "-")) return .{ .duration = l_dur.?.sub(r_dur.?) };
+        }
     }
     // Datetime - Datetime = Duration
     if (lhs == .datetime and rhs == .datetime) {
@@ -370,26 +411,7 @@ fn evalUnit(allocator: std.mem.Allocator, u: Expr.UnitExpr, unit_db: ?*unit_mod.
 
     const unit_def = try db.findUnit(u.unit_name) orelse return error.UnknownUnit;
 
-    // If this is a duration unit, return a Duration value
-    if (std.mem.eql(u8, unit_def.dimension, unit_mod.dimensions.DURATION)) {
-        const factor = unit_def.factor;
-        const total_seconds: i64 = @intFromFloat(base.number.value * factor);
-        var dur = datetime_mod.Duration.fromSeconds(total_seconds);
-        // Handle fractional seconds
-        const frac = base.number.value * factor - @as(f64, @floatFromInt(total_seconds));
-        if (frac != 0) {
-            dur.nanoseconds = @intFromFloat(frac * 1_000_000_000);
-        }
-        // Handle years/months specially
-        if (std.mem.eql(u8, unit_def.id, "year") or std.mem.eql(u8, unit_def.id, "yr")) {
-            dur = datetime_mod.Duration{ .years = @intFromFloat(base.number.value) };
-        } else if (std.mem.eql(u8, unit_def.id, "month") or std.mem.eql(u8, unit_def.id, "mo")) {
-            dur = datetime_mod.Duration{ .months = @intFromFloat(base.number.value) };
-        }
-        return .{ .duration = dur };
-    }
-
-    // Create a compound unit with a single term
+    // Create a compound unit with a single term (including duration units)
     const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
     terms[0] = .{ .def = unit_def };
     const compound = unit_mod.CompoundUnit{ .terms = terms };
