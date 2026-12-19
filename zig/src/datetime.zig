@@ -403,7 +403,9 @@ pub fn daysToCivil(days: i64) CivilDate {
     const d = doy - @divTrunc(153 * mp + 2, 5) + 1; // [1, 31]
     const m = mp + (if (mp < 10) @as(i64, 3) else -9); // [1, 12]
     y += if (m <= 2) 1 else 0;
-    return .{ .year = @intCast(y), .month = @intCast(m), .day = @intCast(d) };
+    // Clamp to i32 range to avoid @intCast panic
+    const year_i32: i32 = if (y > std.math.maxInt(i32)) std.math.maxInt(i32) else if (y < std.math.minInt(i32)) std.math.minInt(i32) else @intCast(y);
+    return .{ .year = year_i32, .month = @intCast(m), .day = @intCast(d) };
 }
 
 // Tests

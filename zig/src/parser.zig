@@ -188,6 +188,113 @@ pub const Parser = struct {
             std.mem.eql(u8, s, "rd") or std.mem.eql(u8, s, "th");
     }
 
+    /// Parse RFC 3339 / ISO 8601: YYYY-MM-DDTHH:MM[:SS][Z|±HH:MM]
+    /// Consumes tokens only on success.
+    fn parseRFC3339(self: *Parser) ParseError!?DateTimeLiteral {
+        // Pattern: number, -, number, -, number, T, number, :, number, [:, number], [Z|±HH:MM]
+        const year_tok = try self.peak(0) orelse return null;
+        if (year_tok.type != .number) return null;
+
+        const sep1 = try self.peak(1) orelse return null;
+        if (sep1.type != .operator or !std.mem.eql(u8, sep1.data.operator, "-")) return null;
+        if (!year_tok.isAdjacent(sep1)) return null;
+
+        const month_tok = try self.peak(2) orelse return null;
+        if (month_tok.type != .number) return null;
+        if (!sep1.isAdjacent(month_tok)) return null;
+
+        const sep2 = try self.peak(3) orelse return null;
+        if (sep2.type != .operator or !std.mem.eql(u8, sep2.data.operator, "-")) return null;
+        if (!month_tok.isAdjacent(sep2)) return null;
+
+        const day_tok = try self.peak(4) orelse return null;
+        if (day_tok.type != .number) return null;
+        if (!sep2.isAdjacent(day_tok)) return null;
+
+        const t_tok = try self.peak(5) orelse return null;
+        if (t_tok.type != .string or !std.ascii.eqlIgnoreCase(t_tok.data.string, "T")) return null;
+        if (!day_tok.isAdjacent(t_tok)) return null;
+
+        const hour_tok = try self.peak(6) orelse return null;
+        if (hour_tok.type != .number) return null;
+        if (!t_tok.isAdjacent(hour_tok)) return null;
+
+        const sep3 = try self.peak(7) orelse return null;
+        if (sep3.type != .operator or !std.mem.eql(u8, sep3.data.operator, ":")) return null;
+        if (!hour_tok.isAdjacent(sep3)) return null;
+
+        const min_tok = try self.peak(8) orelse return null;
+        if (min_tok.type != .number) return null;
+        if (!sep3.isAdjacent(min_tok)) return null;
+
+        // Validate components
+        const year_val = year_tok.data.number.n.value;
+        const month_val = month_tok.data.number.n.value;
+        const day_val = day_tok.data.number.n.value;
+        const hour_val = hour_tok.data.number.n.value;
+        const min_val = min_tok.data.number.n.value;
+
+        const yr = asYear(year_val) orelse return null;
+        const mon = clockComponent(month_val, 12) orelse return null;
+        const day = clockComponent(day_val, 31) orelse return null;
+        const hr = clockComponent(hour_val, 23) orelse return null;
+        const min = clockComponent(min_val, 59) orelse return null;
+
+        if (mon < 1 or day < 1) return null;
+
+        var result: DateTimeLiteral = .{
+            .year = yr,
+            .month = mon,
+            .day = day,
+            .time = .{ .hours = hr, .minutes = min },
+        };
+
+        var consumed: usize = 9; // year, -, month, -, day, T, hour, :, min
+
+        // Optional seconds
+        if (try self.peak(9)) |colon_tok| {
+            if (colon_tok.type == .operator and std.mem.eql(u8, colon_tok.data.operator, ":")) {
+                if (try self.peak(10)) |sec_tok| {
+                    if (sec_tok.type == .number) {
+                        const sec_val = sec_tok.data.number.n.value;
+                        const sec = clockComponent(sec_val, 60) orelse return null;
+                        result.time.?.seconds = sec;
+                        consumed += 2;
+                    }
+                }
+            }
+        }
+
+        // Optional timezone: Z or ±HH:MM or ±HHMM
+        const tz_idx = consumed;
+        if (try self.peak(tz_idx)) |tz_tok| {
+            if (tz_tok.type == .string and std.mem.eql(u8, tz_tok.data.string, "Z")) {
+                consumed += 1;
+            } else if (tz_tok.type == .operator and
+                (std.mem.eql(u8, tz_tok.data.operator, "+") or std.mem.eql(u8, tz_tok.data.operator, "-"))) {
+                // ±HH:MM or ±HHMM
+                consumed += 1; // sign
+                if (try self.peak(consumed)) |oh_tok| {
+                    if (oh_tok.type == .number) {
+                        consumed += 1; // hours
+                        if (try self.peak(consumed)) |colon_tok2| {
+                            if (colon_tok2.type == .operator and std.mem.eql(u8, colon_tok2.data.operator, ":")) {
+                                consumed += 1; // colon
+                                if (try self.peak(consumed)) |om_tok| {
+                                    if (om_tok.type == .number) consumed += 1; // minutes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Consume tokens
+        for (0..consumed) |_| try self.advance();
+        return result;
+    }
+
     /// Parse YYYY/MM/DD or MM/DD/YYYY or DD/MM/YYYY with / or - separators.
     /// Requires adjacent tokens (no spaces). Consumes tokens only on success.
     fn parseNumericDate(self: *Parser) ParseError!?DateTimeLiteral {
@@ -502,8 +609,11 @@ pub const Parser = struct {
         var lit: DateTimeLiteral = .{};
         var found = false;
 
-        // Try numeric date (YYYY/MM/DD, DD/MM/YYYY, MM/DD/YYYY)
-        if (try self.parseNumericDate()) |d| {
+        // Try RFC 3339 first (YYYY-MM-DDTHH:MM:SS...)
+        if (try self.parseRFC3339()) |d| {
+            lit = d;
+            found = true;
+        } else if (try self.parseNumericDate()) |d| {
             lit = d;
             found = true;
         } else if (try self.parseNaturalDate()) |d| {

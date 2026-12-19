@@ -290,7 +290,7 @@ test "datetime literal" {
 
     const result = try evaluate(allocator, "2024-01-15T10:30:00Z", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("2024-01-15T10:30:00Z", result);
+    try std.testing.expectEqualStrings("2024-01-15 10:30:00 (Etc/UTC)", result);
 }
 
 test "date literal" {
@@ -298,7 +298,7 @@ test "date literal" {
 
     const result = try evaluate(allocator, "2024-01-15", .{});
     defer allocator.free(result);
-    try std.testing.expectEqualStrings("2024-01-15T00:00:00Z", result);
+    try std.testing.expectEqualStrings("2024-01-15 00:00:00 (Etc/UTC)", result);
 }
 
 test "duration: 5 days" {
@@ -323,8 +323,8 @@ test "today keyword" {
 
     const result = try evaluate(allocator, "today", .{});
     defer allocator.free(result);
-    // Should be a date at midnight UTC (format: YYYY-MM-DDT00:00:00Z)
-    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+    // Should be a date at midnight UTC
+    try std.testing.expect(std.mem.endsWith(u8, result, " 00:00:00 (Etc/UTC)"));
 }
 
 test "yesterday keyword" {
@@ -332,7 +332,7 @@ test "yesterday keyword" {
 
     const result = try evaluate(allocator, "yesterday", .{});
     defer allocator.free(result);
-    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+    try std.testing.expect(std.mem.endsWith(u8, result, " 00:00:00 (Etc/UTC)"));
 }
 
 test "tomorrow keyword" {
@@ -340,5 +340,5 @@ test "tomorrow keyword" {
 
     const result = try evaluate(allocator, "tomorrow", .{});
     defer allocator.free(result);
-    try std.testing.expect(std.mem.endsWith(u8, result, "T00:00:00Z"));
+    try std.testing.expect(std.mem.endsWith(u8, result, " 00:00:00 (Etc/UTC)"));
 }
