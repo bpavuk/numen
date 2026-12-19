@@ -404,6 +404,24 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
     const db = unit_db orelse return error.UnknownUnit;
 
     const base = try eval(allocator, c.expr, unit_db);
+
+    // Handle Duration values: convert to seconds, then to target unit
+    if (base == .duration) {
+        const target_def = try db.findUnit(c.target_unit) orelse return error.UnknownUnit;
+        if (!std.mem.eql(u8, target_def.dimension, unit_mod.dimensions.DURATION)) {
+            return error.DimensionMismatch;
+        }
+        const total_secs = base.duration.totalSeconds();
+        const converted = total_secs / target_def.factor;
+        const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+        terms[0] = .{ .def = target_def };
+        const target_compound = unit_mod.CompoundUnit{ .terms = terms };
+        var result = Number.init(converted);
+        result.unit = target_compound;
+        result.raw_unit = c.target_unit;
+        return .{ .number = result };
+    }
+
     if (base != .number) return error.TypeMismatch;
     if (base.number.unit == null) return error.TypeMismatch;
 

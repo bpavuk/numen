@@ -533,8 +533,20 @@ pub const UnitDatabase = struct {
     }
 
     pub fn findUnit(self: *UnitDatabase, id: []const u8) !?UnitDef {
-        const candidates = try self.findUnitCandidates(id);
+        var candidates = try self.findUnitCandidates(id);
+        defer candidates.deinit(self.allocator());
         if (candidates.items.len > 0) return candidates.items[0];
+
+        // Check compound aliases — if it maps to a sole unit, return that
+        for (compound_aliases) |alias| {
+            if (std.ascii.eqlIgnoreCase(alias.name, id)) {
+                if (try self.expandComposition(alias.composition)) |compound| {
+                    defer self.allocator().free(compound.terms);
+                    if (compound.sole()) |sole_def| return sole_def;
+                }
+            }
+        }
+
         return null;
     }
 
