@@ -53,8 +53,24 @@ pub fn build(b: *std.Build) void {
 
     const run_lib_unit_tests = b.addRunArtifact(lib_unit_tests);
 
+    // Corpus tests
+    const corpus_mod = b.createModule(.{
+        .root_source_file = b.path("tests/corpus_runner.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    corpus_mod.addImport("numen", numen_mod);
+    corpus_mod.addOptions("build_options", options);
+
+    const corpus_tests = b.addTest(.{
+        .root_module = corpus_mod,
+    });
+
+    const run_corpus_tests = b.addRunArtifact(corpus_tests);
+
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_lib_unit_tests.step);
+    test_step.dependOn(&run_corpus_tests.step);
 
     // Run REPL
     const run_repl = b.addRunArtifact(repl);

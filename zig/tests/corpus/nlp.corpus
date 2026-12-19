@@ -1,0 +1,10 @@
+# We skip most of the tokens we don't understand so we can pretend we can do NLP
+# Don't try stuff that's too complicated though :')
+
+150 usd note at the restaurant / 2 people     => $75
+
+1 grizzly bear + 3 cat + 2 tigers - 1 bird    => 5
+
+I walked 1.2km how much is that in miles      => 0.745645mi
+
+purchased it for 100 usd + 20% VAT            => $120

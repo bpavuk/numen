@@ -7,8 +7,9 @@ pub fn isMathFunction(name: []const u8) bool {
     const names = [_][]const u8{
         "sin", "cos", "tan", "asin", "acos", "atan",
         "sinh", "cosh", "tanh",
-        "log", "ln", "log10", "log2",
-        "exp",
+        "log", "ln", "log10", "log2", "log1p",
+        "exp", "exp2", "expm1",
+        "sqrt", "cbrt",
         "deg", "rad",
     };
     for (names) |n| {
@@ -28,10 +29,16 @@ pub fn callMath(name: []const u8, arg: Number) Number {
     if (std.mem.eql(u8, name, "sinh")) return Number.init(std.math.sinh(x));
     if (std.mem.eql(u8, name, "cosh")) return Number.init(std.math.cosh(x));
     if (std.mem.eql(u8, name, "tanh")) return Number.init(std.math.tanh(x));
-    if (std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "ln")) return Number.init(@log(x));
-    if (std.mem.eql(u8, name, "log10")) return Number.init(@log10(x));
+    // C++ convention: log = log10, ln = natural log
+    if (std.mem.eql(u8, name, "log") or std.mem.eql(u8, name, "log10")) return Number.init(@log10(x));
+    if (std.mem.eql(u8, name, "ln")) return Number.init(@log(x));
     if (std.mem.eql(u8, name, "log2")) return Number.init(@log2(x));
+    if (std.mem.eql(u8, name, "log1p")) return Number.init(@log(x + 1.0));
     if (std.mem.eql(u8, name, "exp")) return Number.init(@exp(x));
+    if (std.mem.eql(u8, name, "exp2")) return Number.init(@exp2(x));
+    if (std.mem.eql(u8, name, "expm1")) return Number.init(@exp(x) - 1.0);
+    if (std.mem.eql(u8, name, "sqrt")) return Number.init(@sqrt(x));
+    if (std.mem.eql(u8, name, "cbrt")) return Number.init(std.math.cbrt(x));
     if (std.mem.eql(u8, name, "deg")) return Number.init(x * 180.0 / std.math.pi);
     if (std.mem.eql(u8, name, "rad")) return Number.init(x * std.math.pi / 180.0);
     return arg;

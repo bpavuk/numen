@@ -234,21 +234,95 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     const name = fc.name;
     const args_slice = args.items;
 
+    // Multi-arg math functions (check before single-arg to handle log(x, base))
+    if (std.mem.eql(u8, name, "log") and args_slice.len == 2) {
+        if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
+        const x = args_slice[0].number.value;
+        const base = args_slice[1].number.value;
+        return .{ .number = Number.init(@log(x) / @log(base)) };
+    }
+
     // Math functions that take numbers
     if (functions.isMathFunction(name)) {
         if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
-        const result = functions.callMath(name, args_slice[0].number);
+        var arg_num = args_slice[0].number;
+
+        // Trig functions: convert angle units to radians
+        const trig_names = [_][]const u8{ "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh" };
+        var is_trig = false;
+        for (trig_names) |tn| {
+            if (std.mem.eql(u8, name, tn)) {
+                is_trig = true;
+                break;
+            }
+        }
+
+        if (is_trig and unit_db != null and arg_num.unit != null) {
+            const db = unit_db.?;
+            if (arg_num.unit.?.sole()) |unit_def| {
+                if (std.mem.eql(u8, unit_def.dimension, unit_mod.dimensions.ANGLE)) {
+                    // Convert to radians (the base angle unit)
+                    const radian_def = (try db.findUnit("radian")) orelse return error.UnknownUnit;
+                    arg_num.value = db.convert(arg_num.value, unit_def, radian_def) catch arg_num.value;
+                    arg_num.unit = null;
+                }
+            }
+        }
+
+        const result = functions.callMath(name, arg_num);
+
+        // Inverse trig functions return angle in radians
+        const inverse_trig = [_][]const u8{ "asin", "acos", "atan" };
+        var is_inverse = false;
+        for (inverse_trig) |tn| {
+            if (std.mem.eql(u8, name, tn)) {
+                is_inverse = true;
+                break;
+            }
+        }
+        if (is_inverse and unit_db != null) {
+            const db = unit_db.?;
+            if (try db.findUnit("radian")) |rd| {
+                const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                terms[0] = .{ .def = rd };
+                var result_num = result;
+                result_num.unit = .{ .terms = terms };
+                return .{ .number = result_num };
+            }
+        }
+
         return .{ .number = result };
     }
 
     // Multi-arg math functions
-    if (std.mem.eql(u8, name, "atan2") or std.mem.eql(u8, name, "pow")) {
+    if (std.mem.eql(u8, name, "atan2") or std.mem.eql(u8, name, "pow") or
+        std.mem.eql(u8, name, "root") or std.mem.eql(u8, name, "hypot"))
+    {
+        if (std.mem.eql(u8, name, "hypot")) {
+            // hypot can take 2 or 3 args
+            if (args_slice.len < 2) return error.InvalidArgumentCount;
+            var sum: f64 = 0;
+            for (args_slice) |arg| {
+                if (arg != .number) return error.InvalidArgumentType;
+                sum += arg.number.value * arg.number.value;
+            }
+            return .{ .number = Number.init(@sqrt(sum)) };
+        }
         if (args_slice.len != 2) return error.InvalidArgumentCount;
         if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
         if (std.mem.eql(u8, name, "atan2")) {
             return .{ .number = Number.init(std.math.atan2(args_slice[0].number.value, args_slice[1].number.value)) };
         }
-        return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
+        if (std.mem.eql(u8, name, "pow")) {
+            return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
+        }
+        if (std.mem.eql(u8, name, "root")) {
+            // root(x, n) = x^(1/n)
+            const x = args_slice[0].number.value;
+            const n = args_slice[1].number.value;
+            if (n == 0) return error.InvalidArgumentType;
+            return .{ .number = Number.init(std.math.pow(f64, x, 1.0 / n)) };
+        }
     }
 
     // min/max with variable args
@@ -288,13 +362,6 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         else
             @trunc(v);
         return .{ .number = Number.init(result) };
-    }
-
-    // sqrt
-    if (std.mem.eql(u8, name, "sqrt")) {
-        if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
-        if (args_slice[0].number.value < 0) return error.InvalidArgumentType;
-        return .{ .number = Number.init(@sqrt(args_slice[0].number.value)) };
     }
 
     return error.UnknownFunction;

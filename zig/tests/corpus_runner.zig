@@ -1,0 +1,124 @@
+const std = @import("std");
+const numen = @import("numen");
+
+/// Run a corpus file: each non-comment line is `expression => expected`.
+/// Returns the number of passed/failed tests.
+pub fn runCorpus(allocator: std.mem.Allocator, corpus_path: []const u8) !CorpusResult {
+    const file = try std.fs.cwd().openFile(corpus_path, .{});
+    defer file.close();
+
+    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024);
+    defer allocator.free(content);
+
+    var result = CorpusResult{};
+    var lines = std.mem.splitScalar(u8, content, '\n');
+
+    while (lines.next()) |line| {
+        const trimmed = std.mem.trim(u8, line, " \t\r");
+        if (trimmed.len == 0) continue;
+        if (trimmed[0] == '#') continue;
+
+        // Find the => separator
+        const arrow = std.mem.indexOf(u8, trimmed, "=>") orelse continue;
+        const expr = std.mem.trim(u8, trimmed[0..arrow], " \t");
+        const expected = std.mem.trim(u8, trimmed[arrow + 2 ..], " \t");
+
+        if (expr.len == 0 or expected.len == 0) continue;
+
+        result.total += 1;
+
+        const actual = numen.evaluate(allocator, expr, .{}) catch |err| {
+            result.failed += 1;
+            if (result.failures.items.len < 20) {
+                result.failures.append(allocator, .{
+                    .expr = try allocator.dupe(u8, expr),
+                    .expected = try allocator.dupe(u8, expected),
+                    .actual = try std.fmt.allocPrint(allocator, "ERROR: {s}", .{@errorName(err)}),
+                }) catch {};
+            }
+            continue;
+        };
+        defer allocator.free(actual);
+
+        if (std.mem.eql(u8, actual, expected)) {
+            result.passed += 1;
+        } else {
+            result.failed += 1;
+            if (result.failures.items.len < 20) {
+                result.failures.append(allocator, .{
+                    .expr = try allocator.dupe(u8, expr),
+                    .expected = try allocator.dupe(u8, expected),
+                    .actual = try allocator.dupe(u8, actual),
+                }) catch {};
+            }
+        }
+    }
+
+    return result;
+}
+
+pub const Failure = struct {
+    expr: []const u8,
+    expected: []const u8,
+    actual: []const u8,
+};
+
+pub const CorpusResult = struct {
+    total: usize = 0,
+    passed: usize = 0,
+    failed: usize = 0,
+    failures: std.ArrayList(Failure) = .empty,
+
+    pub fn deinit(self: *CorpusResult, allocator: std.mem.Allocator) void {
+        for (self.failures.items) |f| {
+            allocator.free(f.expr);
+            allocator.free(f.expected);
+            allocator.free(f.actual);
+        }
+        self.failures.deinit(allocator);
+    }
+};
+
+test "corpus: arithmetic" {
+    const allocator = std.testing.allocator;
+    var result = try runCorpus(allocator, "tests/corpus/arithmetic.corpus");
+    defer result.deinit(allocator);
+
+    std.debug.print("\narithmetic.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
+    for (result.failures.items) |f| {
+        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
+    }
+}
+
+test "corpus: compare" {
+    const allocator = std.testing.allocator;
+    var result = try runCorpus(allocator, "tests/corpus/compare.corpus");
+    defer result.deinit(allocator);
+
+    std.debug.print("\ncompare.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
+    for (result.failures.items) |f| {
+        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
+    }
+}
+
+test "corpus: logic" {
+    const allocator = std.testing.allocator;
+    var result = try runCorpus(allocator, "tests/corpus/logic.corpus");
+    defer result.deinit(allocator);
+
+    std.debug.print("\nlogic.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
+    for (result.failures.items) |f| {
+        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
+    }
+}
+
+test "corpus: functions" {
+    const allocator = std.testing.allocator;
+    var result = try runCorpus(allocator, "tests/corpus/functions.corpus");
+    defer result.deinit(allocator);
+
+    std.debug.print("\nfunctions.corpus: {d}/{d} passed\n", .{ result.passed, result.total });
+    for (result.failures.items) |f| {
+        std.debug.print("  FAIL: {s} => expected '{s}', got '{s}'\n", .{ f.expr, f.expected, f.actual });
+    }
+}

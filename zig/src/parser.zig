@@ -18,34 +18,38 @@ pub const ParseError = error{
 
 const OperatorDef = struct {
     id: []const u8,
+    aliases: []const []const u8,
     precedence: i32,
     right_associative: bool = false,
 };
 
 const operators = [_]OperatorDef{
-    .{ .id = "||", .precedence = -1 },
-    .{ .id = "&&", .precedence = 0 },
-    .{ .id = "==", .precedence = 1 },
-    .{ .id = "!=", .precedence = 1 },
-    .{ .id = ">", .precedence = 1 },
-    .{ .id = ">=", .precedence = 1 },
-    .{ .id = "<", .precedence = 1 },
-    .{ .id = "<=", .precedence = 1 },
-    .{ .id = ">>", .precedence = 2 },
-    .{ .id = "<<", .precedence = 2 },
-    .{ .id = "|", .precedence = 2 },
-    .{ .id = "&", .precedence = 2 },
-    .{ .id = "+", .precedence = 3 },
-    .{ .id = "-", .precedence = 3 },
-    .{ .id = "*", .precedence = 4 },
-    .{ .id = "/", .precedence = 4 },
-    .{ .id = "%", .precedence = 4 },
-    .{ .id = "^", .precedence = 5, .right_associative = true },
+    .{ .id = "||", .aliases = &.{"||"}, .precedence = -1 },
+    .{ .id = "&&", .aliases = &.{"&&"}, .precedence = 0 },
+    .{ .id = "==", .aliases = &.{"=="}, .precedence = 1 },
+    .{ .id = "!=", .aliases = &.{"!="}, .precedence = 1 },
+    .{ .id = ">", .aliases = &.{">"}, .precedence = 1 },
+    .{ .id = ">=", .aliases = &.{">="}, .precedence = 1 },
+    .{ .id = "<", .aliases = &.{"<"}, .precedence = 1 },
+    .{ .id = "<=", .aliases = &.{"<="}, .precedence = 1 },
+    .{ .id = ">>", .aliases = &.{">>"}, .precedence = 2 },
+    .{ .id = "<<", .aliases = &.{"<<"}, .precedence = 2 },
+    .{ .id = "|", .aliases = &.{"|"}, .precedence = 2 },
+    .{ .id = "&", .aliases = &.{"&"}, .precedence = 2 },
+    .{ .id = "+", .aliases = &.{ "+", "add", "plus" }, .precedence = 3 },
+    .{ .id = "-", .aliases = &.{ "-", "minus" }, .precedence = 3 },
+    .{ .id = "*", .aliases = &.{ "*", "mul" }, .precedence = 4 },
+    .{ .id = "/", .aliases = &.{ "/", "div" }, .precedence = 4 },
+    .{ .id = "%", .aliases = &.{ "%", "mod", "modulo" }, .precedence = 4 },
+    .{ .id = "^", .aliases = &.{ "^", "**", "pow", "power" }, .precedence = 5, .right_associative = true },
 };
 
 fn findOperator(op: []const u8) ?OperatorDef {
     for (operators) |def| {
         if (std.mem.eql(u8, def.id, op)) return def;
+        for (def.aliases) |alias| {
+            if (std.mem.eql(u8, alias, op)) return def;
+        }
     }
     return null;
 }
@@ -124,10 +128,30 @@ pub const Parser = struct {
 
         while (true) {
             const tok = try self.peek() orelse break;
-            if (tok.type != .operator) break;
 
-            const op_str = tok.data.operator;
-            const op_def = findOperator(op_str) orelse break;
+            var op_str: []const u8 = undefined;
+            var op_def: OperatorDef = undefined;
+
+            if (tok.type == .operator) {
+                op_str = tok.data.operator;
+                op_def = findOperator(op_str) orelse break;
+            } else if (tok.type == .string) {
+                // Word operator aliases like "mod", "div", "mul"
+                op_str = tok.data.string;
+                op_def = findOperator(op_str) orelse break;
+                // Only treat as operator if it's an alias (not the primary id)
+                var is_alias = false;
+                for (op_def.aliases) |alias| {
+                    if (std.mem.eql(u8, alias, op_str) and !std.mem.eql(u8, alias, op_def.id)) {
+                        is_alias = true;
+                        break;
+                    }
+                }
+                if (!is_alias) break;
+            } else {
+                break;
+            }
+
             if (op_def.precedence < min_prec) break;
 
             try self.advance();
@@ -136,7 +160,7 @@ pub const Parser = struct {
             const rhs = try self.parseExpression(next_min);
 
             const binary = try self.allocator().create(Expr.Binary);
-            binary.* = .{ .op = op_str, .lhs = lhs, .rhs = rhs };
+            binary.* = .{ .op = op_def.id, .lhs = lhs, .rhs = rhs };
             const node = try self.allocator().create(Expr);
             node.* = .{ .binary = binary.* };
             lhs = node;
@@ -232,16 +256,29 @@ pub const Parser = struct {
             },
             .string => {
                 const s = tok.data.string;
-                if (std.mem.eql(u8, s, "true")) {
+                if (std.ascii.eqlIgnoreCase(s, "true")) {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .boolean = true };
                     return node;
                 }
-                if (std.mem.eql(u8, s, "false")) {
+                if (std.ascii.eqlIgnoreCase(s, "false")) {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .boolean = false };
+                    return node;
+                }
+                // Mathematical constants
+                if (std.mem.eql(u8, s, "pi") or std.mem.eql(u8, s, "π")) {
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .number = value.Number.init(std.math.pi) };
+                    return node;
+                }
+                if (std.mem.eql(u8, s, "e")) {
+                    try self.advance();
+                    const node = try self.allocator().create(Expr);
+                    node.* = .{ .number = value.Number.init(std.math.e) };
                     return node;
                 }
                 // Natural language date keywords
