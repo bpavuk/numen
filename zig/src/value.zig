@@ -233,8 +233,28 @@ pub const Number = struct {
         const exponent: i32 = @intFromFloat(@floor(@log10(abs_val)));
         const mantissa = value / std.math.pow(f64, 10.0, @floatFromInt(exponent));
 
-        // Format mantissa with exactly 6 decimal places (corpus expects 1.000000e+40)
-        const mantissa_str = try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
+        // For small numbers (negative exponent), strip trailing zeros from mantissa
+        // For large numbers (positive exponent), keep 6 decimal places
+        const mantissa_str = blk: {
+            if (exponent < 0) {
+                const full = try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
+                defer allocator.free(full);
+                // Strip trailing zeros after decimal point
+                if (std.mem.indexOfScalar(u8, full, '.')) |dot| {
+                    var last_nonzero = dot;
+                    for (full[dot + 1 ..], dot + 1..) |c, i| {
+                        if (c != '0') last_nonzero = i;
+                    }
+                    if (last_nonzero == dot) {
+                        break :blk try allocator.dupe(u8, full[0..dot]);
+                    }
+                    break :blk try allocator.dupe(u8, full[0 .. last_nonzero + 1]);
+                }
+                break :blk try allocator.dupe(u8, full);
+            } else {
+                break :blk try std.fmt.allocPrint(allocator, "{d:.6}", .{mantissa});
+            }
+        };
         defer allocator.free(mantissa_str);
 
         const sign: []const u8 = if (exponent >= 0) "+" else "-";

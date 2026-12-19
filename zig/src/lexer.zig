@@ -278,12 +278,44 @@ pub const Lexer = struct {
         const raw = self.data[start_pos..self.cursor];
         switch (state) {
             .number, .number_exponent_sign, .number_exponent, .number_base => {
-                const scale = exp_sign * @as(i32, @intCast(exp_value)) - @as(i32, @intCast(if (nfrac > 0) nfrac - 1 else 0));
-                var val = n;
-                if (scale > 0) {
-                    val *= std.math.pow(f64, 10.0, @floatFromInt(scale));
-                } else if (scale < 0) {
-                    val /= std.math.pow(f64, 10.0, @floatFromInt(-scale));
+                var val: f64 = undefined;
+                if (base == 10) {
+                    // Clean the raw string: remove thousands separators (_ and ,)
+                    // then parse with std.fmt.parseFloat for correct rounding
+                    var cleaned_buf: [256]u8 = undefined;
+                    var cleaned_len: usize = 0;
+                    for (raw) |c| {
+                        if (c == '_' or c == ',') continue;
+                        if (cleaned_len < cleaned_buf.len) {
+                            cleaned_buf[cleaned_len] = c;
+                            cleaned_len += 1;
+                        }
+                    }
+                    val = std.fmt.parseFloat(f64, cleaned_buf[0..cleaned_len]) catch {
+                        // Fallback to manual computation if parseFloat fails
+                        const scale = exp_sign * @as(i32, @intCast(exp_value)) - @as(i32, @intCast(if (nfrac > 0) nfrac - 1 else 0));
+                        val = n;
+                        if (scale > 0) {
+                            val *= std.math.pow(f64, 10.0, @floatFromInt(scale));
+                        } else if (scale < 0) {
+                            val /= std.math.pow(f64, 10.0, @floatFromInt(-scale));
+                        }
+                        return Token{
+                            .raw = raw,
+                            .type = .number,
+                            .data = .{ .number = .{ .n = value.Number.init(val), .from_base = base } },
+                            .start = start_pos,
+                            .end = self.cursor,
+                        };
+                    };
+                } else {
+                    const scale = exp_sign * @as(i32, @intCast(exp_value)) - @as(i32, @intCast(if (nfrac > 0) nfrac - 1 else 0));
+                    val = n;
+                    if (scale > 0) {
+                        val *= std.math.pow(f64, 10.0, @floatFromInt(scale));
+                    } else if (scale < 0) {
+                        val /= std.math.pow(f64, 10.0, @floatFromInt(-scale));
+                    }
                 }
                 return Token{
                     .raw = raw,
