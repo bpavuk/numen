@@ -298,6 +298,15 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                         return .{ .number = result };
                     }
                 }
+                // Compound unit reconciliation
+                if (l.unit.?.sole() == null or r.unit.?.sole() == null) {
+                    // Use conversionRatio for compound units
+                    const ratio = db.conversionRatio(r.unit.?, l.unit.?) catch return error.DimensionMismatch;
+                    const converted = r.value * ratio;
+                    var result = l;
+                    result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                    return .{ .number = result };
+                }
             }
             return .{ .number = if (std.mem.eql(u8, op, "+")) l.add(r) else l.sub(r) };
         }
