@@ -308,6 +308,31 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
             // Unit arithmetic
             if (unit_db != null) {
                 const db = unit_db.?;
+                // Check combination restrictions
+                if (l.unit != null and r.unit != null) {
+                    // Currency can only combine as a rate (with time in denominator)
+                    const l_dim = l.unit.?.dimension();
+                    const r_dim = r.unit.?.dimension();
+                    if (l_dim.currency != 0 and r_dim.currency != 0) {
+                        return error.InvalidArgumentType; // Currency * Currency not allowed
+                    }
+                    if (l_dim.currency != 0 or r_dim.currency != 0) {
+                        // Currency must be combined with a pure time unit (for rate)
+                        const other_dim = if (l_dim.currency != 0) r_dim else l_dim;
+                        if (other_dim.length != 0 or other_dim.mass != 0 or other_dim.data != 0 or
+                            other_dim.temperature != 0 or other_dim.angle != 0)
+                        {
+                            return error.InvalidArgumentType; // Currency can only combine as rate
+                        }
+                    }
+                    // Temperature with offset can't be in compound units
+                    if (l.unit.?.sole()) |l_sole| {
+                        if (l_sole.offset != 0) return error.InvalidArgumentType;
+                    }
+                    if (r.unit.?.sole()) |r_sole| {
+                        if (r_sole.offset != 0) return error.InvalidArgumentType;
+                    }
+                }
                 if (l.unit != null and r.unit != null) {
                     // Both have units: convert rhs to lhs's unit if compatible, then combine
                     const l_dim = l.unit.?.dimension();
@@ -343,6 +368,26 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
             // Unit arithmetic
             if (unit_db != null) {
                 const db = unit_db.?;
+                // Check combination restrictions
+                if (l.unit != null and r.unit != null) {
+                    const l_dim = l.unit.?.dimension();
+                    const r_dim = r.unit.?.dimension();
+                    // Currency in numerator: denominator must be pure time (for rate)
+                    if (l_dim.currency != 0) {
+                        if (r_dim.length != 0 or r_dim.mass != 0 or r_dim.data != 0 or
+                            r_dim.temperature != 0 or r_dim.angle != 0 or r_dim.currency != 0)
+                        {
+                            return error.InvalidArgumentType; // Currency rate must be per time
+                        }
+                    }
+                    // Temperature with offset can't be in compound units
+                    if (l.unit.?.sole()) |l_sole| {
+                        if (l_sole.offset != 0) return error.InvalidArgumentType;
+                    }
+                    if (r.unit.?.sole()) |r_sole| {
+                        if (r_sole.offset != 0) return error.InvalidArgumentType;
+                    }
+                }
                 if (l.unit != null and r.unit != null) {
                     // Both have units: convert rhs to lhs's unit if compatible, then combine
                     const l_dim = l.unit.?.dimension();
@@ -385,6 +430,12 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
             // Unit arithmetic: raise unit to integer power
             if (unit_db != null and l.unit != null) {
                 const db = unit_db.?;
+                // Currency and offset units can't be raised to powers
+                const l_dim = l.unit.?.dimension();
+                if (l_dim.currency != 0) return error.InvalidArgumentType;
+                if (l.unit.?.sole()) |l_sole| {
+                    if (l_sole.offset != 0) return error.InvalidArgumentType;
+                }
                 if (r.isInteger()) {
                     const power: i8 = @intFromFloat(r.value);
                     result.unit = try l.unit.?.pow(power, db.allocator());
