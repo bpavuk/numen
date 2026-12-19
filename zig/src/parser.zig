@@ -278,24 +278,27 @@ pub const Parser = struct {
 
         if (tok.type == .operator) {
             const op_str = tok.data.operator;
-            if (std.mem.eql(u8, op_str, "-")) {
+            if (std.mem.eql(u8, op_str, "-") or std.mem.eql(u8, op_str, "+") or std.mem.eql(u8, op_str, "!")) {
                 try self.advance();
-                const operand = try self.parseUnary();
+                // Peek at the next token: if it's another unary operator, recurse normally.
+                // Otherwise parse at ^ precedence so ^ binds tighter than unary minus.
+                var operand: *Expr = undefined;
+                if (try self.peek()) |next_tok| {
+                    const is_unary_next = next_tok.type == .operator and
+                        (std.mem.eql(u8, next_tok.data.operator, "-") or
+                         std.mem.eql(u8, next_tok.data.operator, "+") or
+                         std.mem.eql(u8, next_tok.data.operator, "!"));
+                    if (is_unary_next) {
+                        operand = try self.parseUnary();
+                    } else {
+                        operand = try self.parseExpression(5);
+                    }
+                } else {
+                    operand = try self.parseExpression(5);
+                }
+
                 const unary = try self.allocator().create(Expr.Unary);
-                unary.* = .{ .op = "-", .operand = operand };
-                const node = try self.allocator().create(Expr);
-                node.* = .{ .unary = unary.* };
-                return node;
-            }
-            if (std.mem.eql(u8, op_str, "+")) {
-                try self.advance();
-                return self.parseUnary();
-            }
-            if (std.mem.eql(u8, op_str, "!")) {
-                try self.advance();
-                const operand = try self.parseUnary();
-                const unary = try self.allocator().create(Expr.Unary);
-                unary.* = .{ .op = "!", .operand = operand };
+                unary.* = .{ .op = op_str, .operand = operand };
                 const node = try self.allocator().create(Expr);
                 node.* = .{ .unary = unary.* };
                 return node;
