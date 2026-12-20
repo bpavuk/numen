@@ -726,7 +726,9 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
                 if (arg != .number) return error.InvalidArgumentType;
                 sum += arg.number.value * arg.number.value;
             }
-            return .{ .number = Number.init(@sqrt(sum)) };
+            var result = args_slice[0].number;
+            result.value = @sqrt(sum);
+            return .{ .number = result };
         }
         if (args_slice.len != 2) return error.InvalidArgumentCount;
         if (args_slice[0] != .number or args_slice[1] != .number) return error.InvalidArgumentType;
@@ -816,7 +818,9 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     // abs
     if (std.mem.eql(u8, name, "abs")) {
         if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
-        return .{ .number = Number.init(@abs(args_slice[0].number.value)) };
+        var result = args_slice[0].number;
+        result.value = @abs(result.value);
+        return .{ .number = result };
     }
 
     // round, floor, ceil, trunc
@@ -824,26 +828,26 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         std.mem.eql(u8, name, "trunc"))
     {
         if (args_slice.len < 1 or args_slice[0] != .number) return error.InvalidArgumentType;
-        const v = args_slice[0].number.value;
-        var result: f64 = undefined;
+        var result = args_slice[0].number;
+        const v = result.value;
         if (std.mem.eql(u8, name, "round")) {
             if (args_slice.len == 2) {
                 if (args_slice[1] != .number) return error.InvalidArgumentType;
                 if (!args_slice[1].number.isInteger()) return error.InvalidArgumentType;
                 const decimals = args_slice[1].number.toInt();
                 const factor = std.math.pow(f64, 10.0, @floatFromInt(decimals));
-                result = @round(v * factor) / factor;
+                result.value = @round(v * factor) / factor;
             } else {
-                result = @round(v);
+                result.value = @round(v);
             }
         } else if (std.mem.eql(u8, name, "floor")) {
-            result = @floor(v);
+            result.value = @floor(v);
         } else if (std.mem.eql(u8, name, "ceil")) {
-            result = @ceil(v);
+            result.value = @ceil(v);
         } else {
-            result = @trunc(v);
+            result.value = @trunc(v);
         }
-        return .{ .number = Number.init(result) };
+        return .{ .number = result };
     }
 
     // lcm with variable args
@@ -913,23 +917,67 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
     // sum (sum of arguments)
     if (std.mem.eql(u8, name, "sum")) {
         if (args_slice.len == 0) return error.InvalidArgumentCount;
-        var total: f64 = 0;
-        for (args_slice) |arg| {
+        if (args_slice[0] != .number) return error.InvalidArgumentType;
+        var result = args_slice[0].number;
+        var total: f64 = result.value;
+        for (args_slice[1..]) |arg| {
             if (arg != .number) return error.InvalidArgumentType;
-            total += arg.number.value;
+            var arg_val = arg.number;
+            if (unit_db != null and result.unit != null and arg.number.unit != null) {
+                const db = unit_db.?;
+                const r_dim = result.unit.?.dimension();
+                const a_dim = arg.number.unit.?.dimension();
+                if (!r_dim.eql(a_dim)) return error.DimensionMismatch;
+                if (result.unit.?.sole()) |r_sole| {
+                    if (arg.number.unit.?.sole()) |a_sole| {
+                        arg_val.value = db.convert(arg.number.value, a_sole, r_sole) catch arg.number.value;
+                    }
+                } else {
+                    const ratio = db.conversionRatio(arg.number.unit.?, result.unit.?) catch return error.DimensionMismatch;
+                    arg_val.value = arg.number.value * ratio;
+                }
+            } else if (result.unit != null and arg.number.unit == null) {
+                return error.DimensionMismatch;
+            } else if (result.unit == null and arg.number.unit != null) {
+                return error.DimensionMismatch;
+            }
+            total += arg_val.value;
         }
-        return .{ .number = Number.init(total) };
+        result.value = total;
+        return .{ .number = result };
     }
 
     // avg / mean / average
     if (std.mem.eql(u8, name, "avg") or std.mem.eql(u8, name, "mean") or std.mem.eql(u8, name, "average")) {
         if (args_slice.len == 0) return error.InvalidArgumentCount;
-        var total: f64 = 0;
-        for (args_slice) |arg| {
+        if (args_slice[0] != .number) return error.InvalidArgumentType;
+        var result = args_slice[0].number;
+        var total: f64 = result.value;
+        for (args_slice[1..]) |arg| {
             if (arg != .number) return error.InvalidArgumentType;
-            total += arg.number.value;
+            var arg_val = arg.number;
+            if (unit_db != null and result.unit != null and arg.number.unit != null) {
+                const db = unit_db.?;
+                const r_dim = result.unit.?.dimension();
+                const a_dim = arg.number.unit.?.dimension();
+                if (!r_dim.eql(a_dim)) return error.DimensionMismatch;
+                if (result.unit.?.sole()) |r_sole| {
+                    if (arg.number.unit.?.sole()) |a_sole| {
+                        arg_val.value = db.convert(arg.number.value, a_sole, r_sole) catch arg.number.value;
+                    }
+                } else {
+                    const ratio = db.conversionRatio(arg.number.unit.?, result.unit.?) catch return error.DimensionMismatch;
+                    arg_val.value = arg.number.value * ratio;
+                }
+            } else if (result.unit != null and arg.number.unit == null) {
+                return error.DimensionMismatch;
+            } else if (result.unit == null and arg.number.unit != null) {
+                return error.DimensionMismatch;
+            }
+            total += arg_val.value;
         }
-        return .{ .number = Number.init(total / @as(f64, @floatFromInt(args_slice.len))) };
+        result.value = total / @as(f64, @floatFromInt(args_slice.len));
+        return .{ .number = result };
     }
 
     return error.UnknownFunction;
