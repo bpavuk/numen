@@ -932,8 +932,30 @@ pub const Parser = struct {
                             }
                             if (is_unit) {
                                 try self.advance();
+                                var full_unit_name = unit_name;
+                                // Check for exponent shorthand: km2 → km^2, km3 → km^3
+                                if (try self.peak(0)) |exp_tok| {
+                                    if (exp_tok.type == .number and exp_tok.data.number.n.isInteger()) {
+                                        const exp_val = exp_tok.data.number.n.value;
+                                        if (exp_val >= 2 and exp_val <= 3) {
+                                            // Check if next-next is 'k' (then it's not an exponent)
+                                            var is_exp = true;
+                                            if (try self.peak(1)) |next_next_tok| {
+                                                if (next_next_tok.type == .string and
+                                                    std.ascii.eqlIgnoreCase(next_next_tok.data.string, "k"))
+                                                {
+                                                    is_exp = false;
+                                                }
+                                            }
+                                            if (is_exp) {
+                                                try self.advance(); // consume exponent
+                                                full_unit_name = try std.fmt.allocPrint(self.allocator(), "{s}^{d}", .{ unit_name, @as(i64, @intFromFloat(exp_val)) });
+                                            }
+                                        }
+                                    }
+                                }
                                 const unit_expr = try self.allocator().create(Expr.UnitExpr);
-                                unit_expr.* = .{ .expr = node, .unit_name = unit_name };
+                                unit_expr.* = .{ .expr = node, .unit_name = full_unit_name };
                                 const unit_node = try self.allocator().create(Expr);
                                 unit_node.* = .{ .unit = unit_expr.* };
                                 return unit_node;

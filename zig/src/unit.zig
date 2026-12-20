@@ -596,7 +596,7 @@ pub const UnitDatabase = struct {
         }
 
         // Parse compound syntax: unit*unit, unit/unit, etc.
-        if (std.mem.indexOfAny(u8, q, "*/") != null) {
+        if (std.mem.indexOfAny(u8, q, "*/^") != null) {
             if (try self.expandComposition(q)) |compound| {
                 try result.append(self.allocator(), compound);
                 return result;
