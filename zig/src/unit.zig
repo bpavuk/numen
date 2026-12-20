@@ -573,9 +573,17 @@ pub const UnitDatabase = struct {
             var compounds = try self.findCompounds(base);
             defer compounds.deinit(self.allocator());
             for (compounds.items) |compound| {
+                // If there's a separator (/ or *), apply ² only to the last term
+                const has_sep = std.mem.indexOfAny(u8, base, "/*") != null;
                 var new_terms = try self.allocator().alloc(UnitTerm, compound.terms.len);
                 for (compound.terms, 0..) |term, i| {
-                    new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 2 };
+                    if (has_sep and i == compound.terms.len - 1) {
+                        new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 2 };
+                    } else if (has_sep) {
+                        new_terms[i] = term;
+                    } else {
+                        new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 2 };
+                    }
                 }
                 try result.append(self.allocator(), .{ .terms = new_terms });
             }
@@ -586,9 +594,16 @@ pub const UnitDatabase = struct {
             var compounds = try self.findCompounds(base);
             defer compounds.deinit(self.allocator());
             for (compounds.items) |compound| {
+                const has_sep = std.mem.indexOfAny(u8, base, "/*") != null;
                 var new_terms = try self.allocator().alloc(UnitTerm, compound.terms.len);
                 for (compound.terms, 0..) |term, i| {
-                    new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 3 };
+                    if (has_sep and i == compound.terms.len - 1) {
+                        new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 3 };
+                    } else if (has_sep) {
+                        new_terms[i] = term;
+                    } else {
+                        new_terms[i] = .{ .def = term.def, .exponent = term.exponent * 3 };
+                    }
                 }
                 try result.append(self.allocator(), .{ .terms = new_terms });
             }
