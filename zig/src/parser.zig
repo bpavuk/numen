@@ -762,6 +762,22 @@ pub const Parser = struct {
                     while (true) {
                         const op_tok = try self.peak(0) orelse break;
                         if (op_tok.type != .operator) break;
+                        // Handle ^ exponent: unit^2
+                        if (std.mem.eql(u8, op_tok.data.operator, "^")) {
+                            const exp_tok = try self.peak(1) orelse break;
+                            if (exp_tok.type != .number) break;
+                            if (!exp_tok.data.number.n.isInteger()) break;
+                            const exp_val: i64 = @intFromFloat(exp_tok.data.number.n.value);
+                            if (exp_val < 0 or exp_val > 99) break;
+                            if (target_len + 3 > target_buf.len) break;
+                            target_buf[target_len] = '^';
+                            target_len += 1;
+                            target_buf[target_len] = @intCast('0' + exp_val);
+                            target_len += 1;
+                            try self.advance(); // consume ^
+                            try self.advance(); // consume exponent
+                            continue;
+                        }
                         if (!std.mem.eql(u8, op_tok.data.operator, "*") and
                             !std.mem.eql(u8, op_tok.data.operator, "/")) break;
                         const unit_tok = try self.peak(1) orelse break;
