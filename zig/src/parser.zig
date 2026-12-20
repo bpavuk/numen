@@ -251,13 +251,14 @@ pub const Parser = struct {
 
         var consumed: usize = 9; // year, -, month, -, day, T, hour, :, min
 
-        // Optional seconds
+        // Optional seconds (may have fractional part: 00.5)
         if (try self.peak(9)) |colon_tok| {
             if (colon_tok.type == .operator and std.mem.eql(u8, colon_tok.data.operator, ":")) {
                 if (try self.peak(10)) |sec_tok| {
                     if (sec_tok.type == .number) {
                         const sec_val = sec_tok.data.number.n.value;
-                        const sec = clockComponent(sec_val, 60) orelse return null;
+                        // Truncate fractional seconds (C++: std::trunc)
+                        const sec = clockComponent(@trunc(sec_val), 60) orelse return null;
                         result.time.?.seconds = sec;
                         consumed += 2;
                     }
