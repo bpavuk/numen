@@ -653,6 +653,26 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         if (args_slice.len != 1 or args_slice[0] != .number) return error.InvalidArgumentType;
         var arg_num = args_slice[0].number;
 
+        // Functions that require plain numbers (no units)
+        const plain_only = [_][]const u8{ "sqrt", "cbrt", "ln", "log", "log2", "log10", "exp", "exp2", "exp10",
+            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+            "floor", "ceil", "round", "trunc", "abs", "sign", "gamma", "lgamma", "erf", "erfc" };
+        var requires_plain = false;
+        for (plain_only) |pn| {
+            if (std.mem.eql(u8, name, pn)) {
+                requires_plain = true;
+                break;
+            }
+        }
+        if (requires_plain and arg_num.unit != null) {
+            // Trig functions accept angle units (handled below)
+            const is_trig_check = std.mem.eql(u8, name, "sin") or std.mem.eql(u8, name, "cos") or
+                std.mem.eql(u8, name, "tan") or std.mem.eql(u8, name, "asin") or std.mem.eql(u8, name, "acos") or
+                std.mem.eql(u8, name, "atan") or std.mem.eql(u8, name, "sinh") or std.mem.eql(u8, name, "cosh") or
+                std.mem.eql(u8, name, "tanh");
+            if (!is_trig_check) return error.InvalidArgumentType;
+        }
+
         // Trig functions: convert angle units to radians
         const trig_names = [_][]const u8{ "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh" };
         var is_trig = false;
@@ -747,7 +767,12 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
             return .{ .number = result };
         }
         if (std.mem.eql(u8, name, "pow")) {
-            return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
+            if (std.mem.eql(u8, name, "pow")) {
+                if (args_slice[0].number.unit != null or args_slice[1].number.unit != null) {
+                    return error.InvalidArgumentType;
+                }
+                return .{ .number = args_slice[0].number.pow(args_slice[1].number) };
+            }
         }
         if (std.mem.eql(u8, name, "root")) {
             // root(x, n) = x^(1/n), handling negative x with odd n
