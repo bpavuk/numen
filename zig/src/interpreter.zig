@@ -656,7 +656,7 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
         // Functions that require plain numbers (no units)
         const plain_only = [_][]const u8{ "sqrt", "cbrt", "ln", "log", "log2", "log10", "exp", "exp2", "exp10",
             "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
-            "floor", "ceil", "round", "trunc", "abs", "sign", "gamma", "lgamma", "erf", "erfc" };
+            "floor", "ceil", "round", "trunc", "abs", "gamma", "lgamma", "erf", "erfc" };
         var requires_plain = false;
         for (plain_only) |pn| {
             if (std.mem.eql(u8, name, pn)) {
