@@ -916,6 +916,44 @@ pub const Parser = struct {
                 const node = try self.allocator().create(Expr);
                 node.* = .{ .number = tok.data.number.n };
 
+                // Postfix k: 150k = 150 * 1000 (check before unit, since 'k' = kelvin)
+                if (try self.peak(0)) |k_tok| {
+                    if (k_tok.type == .string and std.ascii.eqlIgnoreCase(k_tok.data.string, "k")) {
+                        try self.advance(); // consume k
+                        const thousand = try self.allocator().create(Expr);
+                        thousand.* = .{ .number = value.Number.init(1000) };
+                        const bin = try self.allocator().create(Expr.Binary);
+                        bin.* = .{ .op = "*", .lhs = node, .rhs = thousand };
+                        const bin_node = try self.allocator().create(Expr);
+                        bin_node.* = .{ .binary = bin.* };
+                        // After postfix k, check for unit (150k usd = 150000 usd)
+                        if (self.unit_db != null) {
+                            if (try self.peek()) |next_tok| {
+                                if (next_tok.type == .string) {
+                                    const unit_name = next_tok.data.string;
+                                    var is_unit = false;
+                                    if (try self.unit_db.?.findUnit(unit_name)) |_| {
+                                        is_unit = true;
+                                    } else {
+                                        var compounds = try self.unit_db.?.findCompounds(unit_name);
+                                        defer compounds.deinit(self.unit_db.?.allocator());
+                                        if (compounds.items.len > 0) is_unit = true;
+                                    }
+                                    if (is_unit) {
+                                        try self.advance();
+                                        const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                                        unit_expr.* = .{ .expr = bin_node, .unit_name = unit_name };
+                                        const unit_node = try self.allocator().create(Expr);
+                                        unit_node.* = .{ .unit = unit_expr.* };
+                                        return unit_node;
+                                    }
+                                }
+                            }
+                        }
+                        return bin_node;
+                    }
+                }
+
                 // Check if followed by a unit string (e.g. "5 km")
                 if (self.unit_db != null) {
                     if (try self.peek()) |next_tok| {
@@ -1124,6 +1162,15 @@ pub const Parser = struct {
                                 try self.advance(); // consume number
                                 const num_node = try self.allocator().create(Expr);
                                 num_node.* = .{ .number = next_tok.data.number.n };
+                                // Check for postfix k after the number (usd150k = 150000 usd)
+                                var num_value = next_tok.data.number.n;
+                                if (try self.peak(0)) |k_tok| {
+                                    if (k_tok.type == .string and std.ascii.eqlIgnoreCase(k_tok.data.string, "k")) {
+                                        try self.advance(); // consume k
+                                        num_value.value *= 1000;
+                                    }
+                                }
+                                num_node.* = .{ .number = num_value };
                                 const unit_expr = try self.allocator().create(Expr.UnitExpr);
                                 unit_expr.* = .{ .expr = num_node, .unit_name = s };
                                 const unit_node = try self.allocator().create(Expr);
