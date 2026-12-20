@@ -773,7 +773,23 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
             var sum: f64 = 0;
             for (args_slice) |arg| {
                 if (arg != .number) return error.InvalidArgumentType;
-                sum += arg.number.value * arg.number.value;
+                var val = arg.number.value;
+                // Reconcile units to first arg's unit
+                if (unit_db != null and args_slice[0].number.unit != null and arg.number.unit != null) {
+                    const db = unit_db.?;
+                    const first_dim = args_slice[0].number.unit.?.dimension();
+                    const arg_dim = arg.number.unit.?.dimension();
+                    if (!first_dim.eql(arg_dim)) return error.DimensionMismatch;
+                    if (args_slice[0].number.unit.?.sole()) |first_sole| {
+                        if (arg.number.unit.?.sole()) |arg_sole| {
+                            val = db.convert(arg.number.value, arg_sole, first_sole) catch arg.number.value;
+                        }
+                    } else {
+                        const ratio = db.conversionRatio(arg.number.unit.?, args_slice[0].number.unit.?) catch arg.number.value;
+                        val = arg.number.value * ratio;
+                    }
+                }
+                sum += val * val;
             }
             var result = args_slice[0].number;
             result.value = @sqrt(sum);
