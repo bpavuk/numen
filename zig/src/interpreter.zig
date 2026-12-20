@@ -563,6 +563,28 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
         if (try db.findUnit(c.target_unit)) |target_def| {
             if (target_def.dimension.len > 0) {
                 const converted = db.convert(base.number.value, source_def, target_def) catch {
+                    // Try alternative candidates for disambiguation (e.g. oz = mass or fluid)
+                    if (base.number.raw_unit) |raw_source| {
+                        var src_cands = try db.findUnitCandidates(raw_source);
+                        defer src_cands.deinit(db.allocator());
+                        var tgt_cands = try db.findUnitCandidates(c.target_unit);
+                        defer tgt_cands.deinit(db.allocator());
+                        for (src_cands.items) |src_cand| {
+                            for (tgt_cands.items) |tgt_cand| {
+                                if (!std.mem.eql(u8, src_cand.dimension, tgt_cand.dimension)) continue;
+                                if (db.convert(base.number.value, src_cand, tgt_cand)) |conv| {
+                                    const terms = try db.allocator().alloc(unit_mod.UnitTerm, 1);
+                                    terms[0] = .{ .def = tgt_cand };
+                                    var result = base.number;
+                                    result.value = conv;
+                                    result.unit = .{ .terms = terms };
+                                    result.raw_unit = c.target_unit;
+                                    result.explicitly_converted = true;
+                                    return .{ .number = result };
+                                } else |_| {}
+                            }
+                        }
+                    }
                     // Fall back to compound conversion
                     return evalConversionCompound(allocator, base, c.target_unit, db);
                 };
