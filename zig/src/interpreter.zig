@@ -589,9 +589,25 @@ fn evalConversionCompound(allocator: std.mem.Allocator, base: Value, target_unit
     var target_compounds = try db.findCompounds(target_unit);
     defer target_compounds.deinit(db.allocator());
     if (target_compounds.items.len == 0) return error.UnknownUnit;
-    const target_compound = target_compounds.items[0];
+    var target_compound = target_compounds.items[0];
 
     const source_compound = base.number.unit.?;
+
+    // Allow implicit conversion: "150 km/h to in" → promote target to in/h
+    if (source_compound.sole() == null and target_compound.sole() != null) {
+        if (source_compound.terms.len > 0 and target_compound.terms.len > 0) {
+            const first_dim = source_compound.terms[0].def.dimension;
+            const target_dim = target_compound.terms[0].def.dimension;
+            if (std.mem.eql(u8, first_dim, target_dim)) {
+                // Append remaining source terms to target
+                const new_len = target_compound.terms.len + source_compound.terms.len - 1;
+                const new_terms = try db.allocator().alloc(unit_mod.UnitTerm, new_len);
+                @memcpy(new_terms[0..target_compound.terms.len], target_compound.terms);
+                @memcpy(new_terms[target_compound.terms.len..], source_compound.terms[1..]);
+                target_compound = .{ .terms = new_terms };
+            }
+        }
+    }
 
     // Check dimension compatibility
     const source_dim = source_compound.dimension();
@@ -605,6 +621,7 @@ fn evalConversionCompound(allocator: std.mem.Allocator, base: Value, target_unit
     result.value = base.number.value * ratio;
     result.unit = target_compound;
     result.raw_unit = target_unit;
+    result.explicitly_converted = true;
     return .{ .number = result };
 }
 
