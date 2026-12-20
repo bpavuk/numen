@@ -148,6 +148,7 @@ pub const Parser = struct {
         month: ?u8 = null,
         day: ?u8 = null,
         time: ?ParsedTime = null,
+        utc_offset_seconds: ?i32 = null,
     };
 
     fn clockComponent(v: f64, max: u8) ?u8 {
@@ -270,24 +271,33 @@ pub const Parser = struct {
         const tz_idx = consumed;
         if (try self.peak(tz_idx)) |tz_tok| {
             if (tz_tok.type == .string and std.mem.eql(u8, tz_tok.data.string, "Z")) {
+                result.utc_offset_seconds = 0;
                 consumed += 1;
             } else if (tz_tok.type == .operator and
                 (std.mem.eql(u8, tz_tok.data.operator, "+") or std.mem.eql(u8, tz_tok.data.operator, "-"))) {
                 // ±HH:MM or ±HHMM
+                const sign: i32 = if (std.mem.eql(u8, tz_tok.data.operator, "+")) 1 else -1;
                 consumed += 1; // sign
+                var offset_hours: i32 = 0;
+                var offset_mins: i32 = 0;
                 if (try self.peak(consumed)) |oh_tok| {
                     if (oh_tok.type == .number) {
+                        offset_hours = @intFromFloat(oh_tok.data.number.n.value);
                         consumed += 1; // hours
                         if (try self.peak(consumed)) |colon_tok2| {
                             if (colon_tok2.type == .operator and std.mem.eql(u8, colon_tok2.data.operator, ":")) {
                                 consumed += 1; // colon
                                 if (try self.peak(consumed)) |om_tok| {
-                                    if (om_tok.type == .number) consumed += 1; // minutes
+                                    if (om_tok.type == .number) {
+                                        offset_mins = @intFromFloat(om_tok.data.number.n.value);
+                                        consumed += 1; // minutes
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                result.utc_offset_seconds = sign * (offset_hours * 3600 + offset_mins * 60);
             }
         }
 
@@ -663,12 +673,16 @@ pub const Parser = struct {
 
         const days = datetime_mod.civilToDays(year, month, day);
         const secs_of_day = @as(i64, hour) * 3600 + @as(i64, minute) * 60 + second;
-        const timestamp = days * 86400 + secs_of_day;
+        var timestamp = days * 86400 + secs_of_day;
+
+        // Apply UTC offset: input time is UTC, offset converts to target timezone
+        const offset_secs: i64 = if (lit.utc_offset_seconds) |o| o else 0;
+        timestamp += offset_secs;
 
         const dt = datetime_mod.DateTime{
             .timestamp = timestamp,
             .nanosecond = 0,
-            .utc_offset_seconds = null,
+            .utc_offset_seconds = if (lit.utc_offset_seconds) |o| o else null,
         };
 
         const node = try self.allocator().create(Expr);

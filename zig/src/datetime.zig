@@ -270,6 +270,7 @@ pub const DateTime = struct {
         const minute: u8 = @intCast(@divTrunc(@rem(secs_of_day, 3600), 60));
         const second: u8 = @intCast(@rem(secs_of_day, 60));
 
+        var tz_name_buf: [64]u8 = undefined;
         var tz_name: []const u8 = "Etc/UTC";
         if (self.utc_offset_seconds) |offset| {
             if (offset == 0) {
@@ -280,9 +281,9 @@ pub const DateTime = struct {
                 const oh = @divTrunc(abs_offset, 3600);
                 const om = @divTrunc(abs_offset % 3600, 60);
                 if (om == 0) {
-                    tz_name = try std.fmt.allocPrint(allocator, "Etc/UTC{c}{d}", .{ sign, oh });
+                    tz_name = std.fmt.bufPrint(&tz_name_buf, "Etc/UTC{c}{d}", .{ sign, oh }) catch "Etc/UTC";
                 } else {
-                    tz_name = try std.fmt.allocPrint(allocator, "Etc/UTC{c}{d}:{d:0>2}", .{ sign, oh, om });
+                    tz_name = std.fmt.bufPrint(&tz_name_buf, "Etc/UTC{c}{d}:{d:0>2}", .{ sign, oh, om }) catch "Etc/UTC";
                 }
             }
         }
