@@ -785,7 +785,8 @@ pub const Parser = struct {
                         try self.advance(); // consume operator
                         try self.advance(); // consume unit
                     }
-                    target = target_buf[0..target_len];
+                    // Allocate target on heap (stack buffer would dangle)
+                    target = try self.allocator().dupe(u8, target_buf[0..target_len]);
 
                     // Check if it's a number format conversion
                     const format_names = [_][]const u8{ "hex", "hexadecimal", "binary", "octal", "dec", "decimal" };
