@@ -301,10 +301,20 @@ fn evalBinary(allocator: std.mem.Allocator, b: Expr.Binary, unit_db: ?*unit_mod.
                 // Compound unit reconciliation
                 if (l.unit.?.sole() == null or r.unit.?.sole() == null) {
                     // Use conversionRatio for compound units
-                    const ratio = db.conversionRatio(r.unit.?, l.unit.?) catch return error.DimensionMismatch;
-                    const converted = r.value * ratio;
-                    var result = l;
-                    result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                    const ratio_rhs_to_lhs = db.conversionRatio(r.unit.?, l.unit.?) catch return error.DimensionMismatch;
+                    var result: Number = undefined;
+                    if (ratio_rhs_to_lhs >= 1.0) {
+                        // RHS is larger or equal: convert LHS to RHS unit
+                        const ratio_lhs_to_rhs = db.conversionRatio(l.unit.?, r.unit.?) catch return error.DimensionMismatch;
+                        const converted = l.value * ratio_lhs_to_rhs;
+                        result = r;
+                        result.value = if (std.mem.eql(u8, op, "+")) converted + r.value else converted - r.value;
+                    } else {
+                        // LHS is larger: convert RHS to LHS unit
+                        const converted = r.value * ratio_rhs_to_lhs;
+                        result = l;
+                        result.value = if (std.mem.eql(u8, op, "+")) l.value + converted else l.value - converted;
+                    }
                     return .{ .number = result };
                 }
             }
