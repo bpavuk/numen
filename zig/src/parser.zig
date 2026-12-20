@@ -609,29 +609,35 @@ pub const Parser = struct {
         var lit: DateTimeLiteral = .{};
         var found = false;
 
-        // Try RFC 3339 first (YYYY-MM-DDTHH:MM:SS...)
+        // Try time first (C++ parseDate: time before date)
+        var saved_time: ?ParsedTime = null;
+        if (try self.parseTimeOfDay(false)) |t| {
+            saved_time = t;
+        }
+
+        // Then try to parse a date
         if (try self.parseRFC3339()) |d| {
             lit = d;
+            if (lit.time == null) lit.time = saved_time;
             found = true;
         } else if (try self.parseNumericDate()) |d| {
             lit = d;
+            if (lit.time == null) lit.time = saved_time;
             found = true;
         } else if (try self.parseNaturalDate()) |d| {
             lit = d;
+            if (lit.time == null) lit.time = saved_time;
             found = true;
         }
 
-        if (!found) {
-            // Try time only
-            if (try self.parseTimeOfDay(false)) |t| {
-                lit.time = t;
-                found = true;
-            }
-        } else {
+        if (found) {
             // After a date, try to parse time
             if (try self.parseTimeOfDay(true)) |t| {
                 lit.time = t;
             }
+        } else if (saved_time != null) {
+            lit.time = saved_time;
+            found = true;
         }
 
         if (!found) return null;
