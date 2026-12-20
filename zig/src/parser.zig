@@ -1067,7 +1067,7 @@ pub const Parser = struct {
                     const fn_node = try self.parseFunctionCall();
                     return self.checkUnitAfter(fn_node);
                 }
-                // Check if this string is a unit (e.g. "km" in "pi km")
+                // Check if this string is a unit (e.g. "km" in "pi km" or "km500")
                 if (self.unit_db != null) {
                     var is_unit = false;
                     if (try self.unit_db.?.findUnit(s)) |_| {
@@ -1078,6 +1078,20 @@ pub const Parser = struct {
                         if (compounds.items.len > 0) is_unit = true;
                     }
                     if (is_unit) {
+                        // Check if followed by a number (front unit: km500 = 500 km)
+                        if (try self.peak(1)) |next_tok| {
+                            if (next_tok.type == .number) {
+                                try self.advance(); // consume unit string
+                                try self.advance(); // consume number
+                                const num_node = try self.allocator().create(Expr);
+                                num_node.* = .{ .number = next_tok.data.number.n };
+                                const unit_expr = try self.allocator().create(Expr.UnitExpr);
+                                unit_expr.* = .{ .expr = num_node, .unit_name = s };
+                                const unit_node = try self.allocator().create(Expr);
+                                unit_node.* = .{ .unit = unit_expr.* };
+                                return unit_node;
+                            }
+                        }
                         try self.advance();
                         // Create implicit 1 with this unit
                         const num_node = try self.allocator().create(Expr);
