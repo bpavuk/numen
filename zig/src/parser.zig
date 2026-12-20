@@ -1064,7 +1064,8 @@ pub const Parser = struct {
                     return node;
                 }
                 if (self.isFunctionCall()) {
-                    return self.parseFunctionCall();
+                    const fn_node = try self.parseFunctionCall();
+                    return self.checkUnitAfter(fn_node);
                 }
                 // Check if this string is a unit (e.g. "km" in "pi km")
                 if (self.unit_db != null) {
@@ -1111,11 +1112,33 @@ pub const Parser = struct {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .paren = inner };
-                    return node;
+                    return self.checkUnitAfter(node);
                 }
                 return error.UnexpectedToken;
             },
         }
+    }
+
+    fn checkUnitAfter(self: *Parser, node: *Expr) ParseError!*Expr {
+        if (self.unit_db == null) return node;
+        const next_tok = try self.peek() orelse return node;
+        if (next_tok.type != .string) return node;
+        const unit_name = next_tok.data.string;
+        var is_unit = false;
+        if (try self.unit_db.?.findUnit(unit_name)) |_| {
+            is_unit = true;
+        } else {
+            var compounds = try self.unit_db.?.findCompounds(unit_name);
+            defer compounds.deinit(self.unit_db.?.allocator());
+            if (compounds.items.len > 0) is_unit = true;
+        }
+        if (!is_unit) return node;
+        try self.advance();
+        const unit_expr = try self.allocator().create(Expr.UnitExpr);
+        unit_expr.* = .{ .expr = node, .unit_name = unit_name };
+        const unit_node = try self.allocator().create(Expr);
+        unit_node.* = .{ .unit = unit_expr.* };
+        return unit_node;
     }
 
     fn isFunctionCall(self: *Parser) bool {
