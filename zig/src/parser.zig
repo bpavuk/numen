@@ -577,6 +577,11 @@ pub const Parser = struct {
                 }
                 tokens_consumed += 1;
             } else if (tok.type == .string) {
+                // Skip ordinal suffix tokens (already consumed with preceding number)
+                if (isOrdinalSuffix(tok.data.string)) {
+                    tokens_consumed += 1;
+                    continue;
+                }
                 if (isMonthName(tok.data.string)) |month_num| {
                     result.month = month_num;
                     has_month = true;
