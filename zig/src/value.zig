@@ -19,6 +19,7 @@ pub const Number = struct {
     /// The raw unit string as typed (for unresolved/ambiguous units)
     raw_unit: ?[]const u8 = null,
     is_percentage: bool = false,
+    explicitly_converted: bool = false,
 
     pub fn init(v: f64) Number {
         return .{ .value = v };

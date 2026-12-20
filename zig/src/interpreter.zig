@@ -539,6 +539,7 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
         var result = Number.init(converted);
         result.unit = target_compound;
         result.raw_unit = c.target_unit;
+        result.explicitly_converted = true;
         return .{ .number = result };
     }
 
@@ -562,6 +563,7 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
                 result.value = converted;
                 result.unit = target_compound;
                 result.raw_unit = c.target_unit;
+                result.explicitly_converted = true;
                 return .{ .number = result };
             }
         }

@@ -42,7 +42,24 @@ pub fn evaluate(allocator: std.mem.Allocator, expr: []const u8, opts: EvalOption
     defer p.deinit();
 
     const root = try p.parse();
-    const result = try interpreter.eval(p.arena.allocator(), root, &db);
+    var result = try interpreter.eval(p.arena.allocator(), root, &db);
+    // Implicit unit conversion: convert units with implicit_target (e.g. rem → px)
+    if (result == .number and result.number.unit != null and !result.number.explicitly_converted) {
+        if (result.number.unit.?.sole()) |sole_def| {
+            if (sole_def.implicit_target.len > 0) {
+                if (db.findUnit(sole_def.implicit_target)) |target_def| {
+                    if (target_def) |td| {
+                        const converted = db.convert(result.number.value, sole_def, td) catch result.number.value;
+                        const terms = try db.allocator().alloc(unit.UnitTerm, 1);
+                        terms[0] = .{ .def = td };
+                        result.number.unit = .{ .terms = terms };
+                        result.number.value = converted;
+                        result.number.raw_unit = td.id;
+                    }
+                } else |_| {}
+            }
+        }
+    }
     return result.toString(allocator);
 }
 
