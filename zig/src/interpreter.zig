@@ -840,9 +840,17 @@ fn evalFunctionCall(allocator: std.mem.Allocator, fc: Expr.FunctionCall, unit_db
                             arg_val.value = db.convert(arg.number.value, a_sole, r_sole) catch arg.number.value;
                             arg_val.unit = result.number.unit;
                         }
+                    } else {
+                        // Compound unit reconciliation
+                        const ratio = db.conversionRatio(arg.number.unit.?, result.number.unit.?) catch arg.number.value;
+                        arg_val.value = arg.number.value * ratio;
+                        arg_val.unit = result.number.unit;
                     }
+                } else {
+                    return error.DimensionMismatch;
                 }
             }
+            // Note: allowing unit vs unitless comparison (unit wins if value is larger)
             if (std.mem.eql(u8, name, "min")) {
                 if (arg_val.lessThan(result.number)) result = .{ .number = arg_val };
             } else {
