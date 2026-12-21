@@ -288,8 +288,9 @@ pub const DateTime = struct {
             }
         }
 
+        const year_u32: u32 = if (civil.year < 0) 0 else @intCast(civil.year);
         return std.fmt.allocPrint(allocator, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} ({s})", .{
-            @as(u32, @intCast(civil.year)), civil.month, civil.day, hour, minute, second, tz_name,
+            year_u32, civil.month, civil.day, hour, minute, second, tz_name,
         });
     }
 

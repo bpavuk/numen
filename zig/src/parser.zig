@@ -1139,12 +1139,13 @@ pub const Parser = struct {
                 if (std.mem.eql(u8, s, "now")) {
                     try self.advance();
                     const node = try self.allocator().create(Expr);
-                    node.* = .{ .datetime = datetime_mod.DateTime.now() };
+                    const ts = if (self.now != 0) self.now else std.time.timestamp();
+                    node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(ts) };
                     return node;
                 }
                 if (std.mem.eql(u8, s, "today")) {
                     try self.advance();
-                    const now = std.time.timestamp();
+                    const now = if (self.now != 0) self.now else std.time.timestamp();
                     const today = now - @rem(now, 86400);
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
@@ -1152,7 +1153,7 @@ pub const Parser = struct {
                 }
                 if (std.mem.eql(u8, s, "yesterday")) {
                     try self.advance();
-                    const now = std.time.timestamp();
+                    const now = if (self.now != 0) self.now else std.time.timestamp();
                     const today = now - @rem(now, 86400) - 86400;
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
@@ -1160,7 +1161,7 @@ pub const Parser = struct {
                 }
                 if (std.mem.eql(u8, s, "tomorrow")) {
                     try self.advance();
-                    const now = std.time.timestamp();
+                    const now = if (self.now != 0) self.now else std.time.timestamp();
                     const today = now - @rem(now, 86400) + 86400;
                     const node = try self.allocator().create(Expr);
                     node.* = .{ .datetime = datetime_mod.DateTime.fromUnixSeconds(today) };
