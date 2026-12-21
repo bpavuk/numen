@@ -272,7 +272,9 @@ pub const DateTime = struct {
 
         var tz_name_buf: [64]u8 = undefined;
         var tz_name: []const u8 = "Etc/UTC";
-        if (self.utc_offset_seconds) |offset| {
+        if (self.timezone_name) |name| {
+            tz_name = name;
+        } else if (self.utc_offset_seconds) |offset| {
             if (offset == 0) {
                 tz_name = "Etc/UTC";
             } else {

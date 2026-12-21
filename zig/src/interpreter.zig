@@ -4,6 +4,7 @@ const ast = @import("ast.zig");
 const functions = @import("functions.zig");
 const unit_mod = @import("unit.zig");
 const datetime_mod = @import("datetime.zig");
+const timezone_mod = @import("timezone.zig");
 
 const Value = value.Value;
 const Number = value.Number;
@@ -534,6 +535,23 @@ fn evalConversion(allocator: std.mem.Allocator, c: Expr.ConversionExpr, unit_db:
     const db = unit_db orelse return error.UnknownUnit;
 
     const base = try eval(allocator, c.expr, unit_db);
+
+    // Handle Datetime values: convert to target timezone
+    if (base == .datetime) {
+        // Try to resolve target as a timezone
+        const tz = timezone_mod.resolve(allocator, c.target_unit) catch {
+            return error.TypeMismatch;
+        };
+        defer allocator.free(tz.transitions);
+        defer allocator.free(tz.name);
+        // Convert UTC timestamp to local time in target timezone
+        const offset = tz.offsetAt(base.datetime.timestamp);
+        var result = base.datetime;
+        result.timestamp += offset;
+        result.utc_offset_seconds = offset;
+        result.timezone_name = try allocator.dupe(u8, tz.name);
+        return .{ .datetime = result };
+    }
 
     // Handle Duration values: convert to seconds, then to target unit
     if (base == .duration) {

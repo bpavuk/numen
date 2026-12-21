@@ -121,17 +121,18 @@ pub fn parseTzif(allocator: std.mem.Allocator, data: []const u8, name: []const u
         // Read v2 header
         if (pos + 44 > data.len) return error.InvalidTzif;
         pos += 20; // magic + version + reserved
+        // v2 header count order: isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
+        const v2_isutcnt = readBe32(data[pos..][0..4]);
+        pos += 4;
+        const v2_isstdcnt = readBe32(data[pos..][0..4]);
+        pos += 4;
+        const v2_leapcnt = readBe32(data[pos..][0..4]);
+        pos += 4;
         const v2_timecnt = readBe32(data[pos..][0..4]);
         pos += 4;
         const v2_typecnt = readBe32(data[pos..][0..4]);
         pos += 4;
         const v2_charcnt = readBe32(data[pos..][0..4]);
-        pos += 4;
-        const v2_leapcnt = readBe32(data[pos..][0..4]);
-        pos += 4;
-        const v2_isstdcnt = readBe32(data[pos..][0..4]);
-        pos += 4;
-        const v2_isutcnt = readBe32(data[pos..][0..4]);
         pos += 4;
 
         // Use v2 counts
@@ -162,6 +163,7 @@ fn parseTzifBody(
 
     // Read transition times
     const transitions = try allocator.alloc(i64, timecnt);
+    defer allocator.free(transitions);
     for (0..timecnt) |i| {
         if (is_64bit) {
             transitions[i] = readBe64(data[pos..][0..8]);
@@ -174,6 +176,7 @@ fn parseTzifBody(
 
     // Read transition type indices
     const type_indices = try allocator.alloc(u8, timecnt);
+    defer allocator.free(type_indices);
     for (0..timecnt) |i| {
         type_indices[i] = data[pos];
         pos += 1;
@@ -186,6 +189,7 @@ fn parseTzifBody(
         abbr_index: u8,
     };
     const ttinfos = try allocator.alloc(TTInfo, typecnt);
+    defer allocator.free(ttinfos);
     for (0..typecnt) |i| {
         const offset = readBe32(data[pos..][0..4]);
         pos += 4;
@@ -224,14 +228,14 @@ fn parseTzifBody(
     // If no transitions, use the first ttinfo as fixed offset
     if (transition_list.items.len == 0 and typecnt > 0) {
         return Timezone{
-            .name = name,
+            .name = try allocator.dupe(u8, name),
             .transitions = &.{},
             .fixed_offset = ttinfos[0].utc_offset,
         };
     }
 
     return Timezone{
-        .name = name,
+        .name = try allocator.dupe(u8, name),
         .transitions = try transition_list.toOwnedSlice(allocator),
     };
 }
@@ -306,15 +310,40 @@ pub fn resolve(allocator: std.mem.Allocator, query: []const u8) !Timezone {
     }
 
     // Try as-is (IANA name)
-    return loadFromSystem(allocator, query) catch {
-        // Try with spaces replaced by underscores
-        const underscored = try allocator.dupe(u8, query);
-        defer allocator.free(underscored);
-        for (underscored) |*c| {
-            if (c.* == ' ') c.* = '_';
-        }
-        return loadFromSystem(allocator, underscored);
+    if (loadFromSystem(allocator, query)) |tz| return tz else |_| {}
+
+    // Try with spaces replaced by underscores
+    const underscored = try allocator.dupe(u8, query);
+    defer allocator.free(underscored);
+    for (underscored) |*c| {
+        if (c.* == ' ') c.* = '_';
+    }
+    if (loadFromSystem(allocator, underscored)) |tz| return tz else |_| {}
+
+    // General approach: try common IANA region prefixes with title-cased query
+    const regions = [_][]const u8{
+        "America/", "Europe/", "Asia/", "Africa/", "Australia/", "Pacific/",
+        "Atlantic/", "Indian/", "Antarctica/", "Arctic/",
     };
+    // Title-case the query: "tokyo" → "Tokyo", "new york" → "New_York"
+    const titled = try allocator.dupe(u8, underscored);
+    defer allocator.free(titled);
+    var capitalize_next = true;
+    for (titled) |*c| {
+        if (c.* == '_') {
+            capitalize_next = true;
+        } else if (capitalize_next) {
+            c.* = std.ascii.toUpper(c.*);
+            capitalize_next = false;
+        }
+    }
+    for (regions) |region| {
+        const candidate = try std.fmt.allocPrint(allocator, "{s}{s}", .{ region, titled });
+        defer allocator.free(candidate);
+        if (loadFromSystem(allocator, candidate)) |tz| return tz else |_| {}
+    }
+
+    return error.TimezoneNotFound;
 }
 
 // Tests
@@ -324,6 +353,7 @@ test "parse TZif and get offset" {
     // Load UTC (should have zero offset)
     const tz = try loadFromSystem(allocator, "UTC");
     defer allocator.free(tz.transitions);
+    defer allocator.free(tz.name);
 
     try std.testing.expectEqual(@as(i32, 0), tz.offsetAt(0));
     try std.testing.expectEqual(@as(i32, 0), tz.offsetAt(1705314600));
@@ -339,6 +369,7 @@ test "custom links resolution" {
         return err;
     };
     defer allocator.free(tz.transitions);
+    defer allocator.free(tz.name);
 
     try std.testing.expectEqualStrings("America/New_York", tz.name);
 }
